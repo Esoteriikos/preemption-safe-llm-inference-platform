@@ -1,0 +1,164 @@
+"""Worker process: lease a batch, run the backend, commit results, repeat.
+
+Shutdown paths:
+
+* ``finished``: no pending or reclaimable requests remain and every request
+  is done. The worker exits by itself.
+* ``stopped``: a preemption notice arrived (SIGTERM, SIGINT, SIGBREAK on
+  Windows, or the coordinator set ``stop_requested`` in the state file).
+  The backend stops at the next decode step, finished sequences are
+  committed, unfinished leases are released at once, and the process exits.
+* a hard kill: nothing runs. The leases expire and another worker reclaims
+  them; the coordinator records the exit.
+
+A renewal thread extends the current leases every ``lease_s / 3`` seconds
+and doubles as the heartbeat, so a worker stuck in a long decode step keeps
+its leases while a dead one loses them within one lease period.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import sys
+import threading
+import uuid
+from pathlib import Path
+
+from .backends.base import BackendConfig, make_backend
+from .job import JobDir
+from .store import Lease, Store
+
+
+def new_worker_id() -> str:
+    return f"w-{uuid.uuid4().hex[:8]}"
+
+
+class Worker:
+    def __init__(
+        self,
+        job: Path,
+        backend: BackendConfig,
+        *,
+        batch_size: int = 16,
+        lease_s: float = 30.0,
+        worker_id: str | None = None,
+        poll_s: float = 0.5,
+        quiet: bool = False,
+    ) -> None:
+        self.job = JobDir(job)
+        self.backend_config = backend
+        self.batch_size = max(1, batch_size)
+        self.lease_s = lease_s
+        self.worker_id = worker_id or new_worker_id()
+        self.poll_s = poll_s
+        self.quiet = quiet
+        self.stop = threading.Event()
+        self._lock = threading.Lock()
+        self._current: list[Lease] = []
+        self.exit_reason = "error"
+        self.batches = 0
+        self.committed = 0
+        self.rejected = 0
+
+    def log(self, msg: str) -> None:
+        if not self.quiet:
+            print(f"[{self.worker_id}] {msg}", file=sys.stderr, flush=True)
+
+    # ---- signals ------------------------------------------------------------------
+
+    def request_stop(self, why: str = "signal") -> None:
+        if not self.stop.is_set():
+            self.log(f"stop requested ({why})")
+            self.stop.set()
+
+    def install_signal_handlers(self) -> None:
+        def handler(signum, frame):  # noqa: ARG001
+            self.request_stop(f"signal {signum}")
+
+        for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
+            sig = getattr(signal, name, None)
+            if sig is not None:
+                try:
+                    signal.signal(sig, handler)
+                except (ValueError, OSError):
+                    pass  # not the main thread
+
+    # ---- renewal thread -----------------------------------------------------------
+
+    def _renewal_loop(self) -> None:
+        interval = max(0.05, self.lease_s / 3)
+        with Store(self.job.state_file) as store:
+            while not self.stop.wait(interval):
+                with self._lock:
+                    leases = list(self._current)
+                try:
+                    if leases:
+                        n = store.renew(self.worker_id, leases, self.lease_s)
+                        if n != len(leases):
+                            self.log(f"lost {len(leases) - n} lease(s) while renewing")
+                    if store.heartbeat(self.worker_id):
+                        self.request_stop("coordinator")
+                except Exception as exc:  # keep renewing; a transient lock is not fatal
+                    self.log(f"renewal error: {exc!r}")
+
+    # ---- main loop ----------------------------------------------------------------
+
+    def run(self) -> str:
+        store = Store(self.job.state_file)
+        store.worker_started(self.worker_id, os.getpid(), self.backend_config.name)
+        backend = make_backend(self.backend_config)
+        renewer = threading.Thread(target=self._renewal_loop, name="lease-renewal", daemon=True)
+        try:
+            backend.load()
+            store.worker_ready(self.worker_id)
+            renewer.start()
+            self.log(
+                f"ready (backend={backend.name}, batch={self.batch_size}, lease={self.lease_s}s)"
+            )
+            while not self.stop.is_set():
+                leases = store.lease(self.worker_id, self.batch_size, self.lease_s)
+                if not leases:
+                    if store.counts().finished:
+                        self.exit_reason = "finished"
+                        break
+                    self.stop.wait(self.poll_s)
+                    continue
+                self.batches += 1
+                with self._lock:
+                    self._current = list(leases)
+                by_id = {lease.request.id: lease for lease in leases}
+                for result in backend.generate(
+                    [lease.request for lease in leases], self.stop.is_set
+                ):
+                    lease = by_id.pop(result.id)
+                    with self._lock:
+                        self._current.remove(lease)
+                    if store.complete(self.worker_id, lease, result):
+                        self.committed += 1
+                    else:
+                        self.rejected += 1
+                        self.log(f"result for {lease.request.id} rejected (lease lost)")
+                if by_id:
+                    released = store.release(self.worker_id, list(by_id.values()))
+                    self.log(f"released {released} unfinished lease(s)")
+                with self._lock:
+                    self._current = []
+            if self.exit_reason != "finished":
+                self.exit_reason = "stopped"
+        except Exception as exc:
+            self.exit_reason = "error"
+            self.log(f"error: {exc!r}")
+            raise
+        finally:
+            self.stop.set()
+            try:
+                store.worker_exited(self.worker_id, self.exit_reason)
+            finally:
+                store.close()
+            backend.close()
+            self.log(
+                f"exit ({self.exit_reason}): {self.batches} batches,"
+                f" {self.committed} committed, {self.rejected} rejected"
+            )
+        return self.exit_reason

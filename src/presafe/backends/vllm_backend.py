@@ -1,0 +1,71 @@
+"""vLLM backend for when a GPU is available.
+
+Not run by this repository's tests: no machine with a GPU was available
+while it was written. It follows the ``vllm.LLM.generate`` API and the
+same ``Backend`` contract. A whole batch is one ``generate`` call, so a
+preemption notice is honoured only between batches; keep batches small
+enough to finish inside the grace period, or let the lease expire.
+
+Install with ``pip install presafe[vllm]``.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Iterator
+
+from ..job import Request, Result
+from .base import Backend, BackendConfig, StopCheck, attribute_compute
+
+
+class VllmBackend(Backend):
+    name = "vllm"
+
+    def __init__(self, config: BackendConfig) -> None:
+        super().__init__(config)
+        if not config.model:
+            raise ValueError("the vllm backend needs --model")
+        self.model_name = config.model
+        self.llm = None
+
+    def load(self) -> None:
+        from vllm import LLM
+
+        kwargs = {
+            "model": self.model_name,
+            "gpu_memory_utilization": float(self.config.extra.get("gpu_memory_utilization", 0.9)),
+        }
+        if "max_model_len" in self.config.extra:
+            kwargs["max_model_len"] = int(self.config.extra["max_model_len"])
+        self.llm = LLM(**kwargs)
+
+    def generate(self, requests: list[Request], should_stop: StopCheck) -> Iterator[Result]:
+        from vllm import SamplingParams
+
+        assert self.llm is not None, "call load() first"
+        if should_stop():
+            return
+        params = [
+            SamplingParams(
+                max_tokens=r.max_tokens,
+                temperature=float(r.params.get("temperature", 0.0)),
+                top_p=float(r.params.get("top_p", 1.0)),
+                seed=r.params.get("seed"),
+                stop=r.params.get("stop"),
+            )
+            for r in requests
+        ]
+        t0 = time.perf_counter()
+        outputs = self.llm.generate([r.prompt for r in requests], params, use_tqdm=False)
+        wall = time.perf_counter() - t0
+        tokens = {r.id: len(o.outputs[0].token_ids) for r, o in zip(requests, outputs, strict=True)}
+        shares = attribute_compute(requests, tokens, wall)
+        for r, o in zip(requests, outputs, strict=True):
+            c = o.outputs[0]
+            yield Result(
+                id=r.id,
+                text=c.text,
+                tokens=len(c.token_ids),
+                finish_reason=c.finish_reason or "length",
+                compute_s=shares[r.id],
+            )
