@@ -174,6 +174,21 @@ uv run python scripts/kv_tiers.py --model Qwen/Qwen2.5-7B-Instruct --requests 20
     --out results/kv_tiers.json
 ```
 
+### Load and failure tests
+
+| test | requests | writers or workers | result | commits per s | machine | commit |
+|---|---|---|---|---|---|---|
+| one state file, concurrent writers | 20,000 | 1 / 4 / 16 / 64 threads | | | | |
+| worker processes under kills | 6,000 | 32 | | | | |
+| chaos run | 10,000 | 2, replaced on every kill | | | | |
+
+```
+gh workflow run "long runs" && gh run watch        # or: uv run pytest -q --runslow -m slow
+gh run download --name long-run-reports --dir results/long
+```
+
+The long-run workflow (`.github/workflows/long.yml`) runs the slow tests weekly on GitHub Actions and on request, and uploads the JSON reports the rows are filled from. Every push runs the small versions: eight threads on one state file, eight worker processes under kills, workers that crash at their third batch and are replaced until the job finishes, a worker that hangs and loses its leases to the other, and a coordinator killed mid-run whose job `resume` finishes with exactly one result per request (`tests/test_load.py`).
+
 ### Predicted cost against the interruption rate
 
 From the interruption simulator, `presafe simulate`, which models the platform as the worker and coordinator implement it and the plain batch run that restarts from scratch, under the same kill schedule. Workload: 10,000 requests of 128 tokens, 2 workers, batch 16, a 30 ms decode step, 50 ms prefill per request, 90 s model load, 60 s leases, half the kills hard, 10 seeds per row, $2 per GPU hour, 4 hour timeout. Raw numbers: [`results/simulator_sweep.json`](results/simulator_sweep.json).
@@ -221,7 +236,7 @@ The share column is each job's `spent_usd` at the last `history` entry where bot
 
 **Exactly one result per request.** The first commit wins. `complete()` only succeeds if the caller still holds the current lease (same owner, same lease generation). When a lease expires and another worker takes the request, the late result from the first worker is rejected and its compute is counted as wasted. Rejected: last-writer-wins, because the first result may already have been exported and would silently change. Rejected: deduplicating at export time, because that leaves the store itself inconsistent.
 
-**Preemption notice vs. hard kill.** A soft kill sends SIGTERM (CTRL_BREAK on Windows) and sets a stop flag in the state file; the worker stops at the next decode boundary, commits finished sequences, releases unfinished leases at once, and exits. A hard kill is `SIGKILL`/`TerminateProcess`; the leases expire and get reclaimed. Both paths run in CI on Linux and Windows.
+**Preemption notice vs. hard kill.** A soft kill sends SIGTERM (CTRL_BREAK on Windows) and sets a stop flag in the state file; the worker stops at the next decode boundary, commits finished sequences, releases unfinished leases at once, and exits. A hard kill is `SIGKILL`/`TerminateProcess`; the leases expire and get reclaimed. Both paths run in CI on Linux and Windows. A worker whose engine stops making progress is handled too: its renewal thread stops renewing the leases of a batch that has run longer than `--max-batch-s` (default twenty leases), so the requests expire and another worker takes them, and the late results are rejected when the hung worker wakes up.
 
 **Requests that share a prompt prefix go to the same worker.** At submit time every request gets a group key (`--group-by prefix:N`, the first N prompt characters; `field:NAME`; or `none`). A worker's lease asks first for the group it just worked on, then for the group with the most work left, then for anything in file order. So a shared system prompt stays on one worker in runs of batches and vLLM's prefix cache (on by default) serves it, instead of every worker paying the prefill for every prefix and evicting each other's blocks. Results are still exported in file order. Rejected: sorting the whole file by prefix at submit time, because a long run of one group would leave other workers idle at the end and would break the one-group-per-worker affinity anyway once leases interleave.
 

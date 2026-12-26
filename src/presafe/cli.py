@@ -52,6 +52,12 @@ def add_worker_args(p: argparse.ArgumentParser) -> None:
     g.add_argument(
         "--lease-s", type=float, default=30.0, help="lease length in seconds (default 30)"
     )
+    g.add_argument(
+        "--max-batch-s",
+        type=float,
+        help="stop renewing the leases of a batch that runs longer than this, so a hung"
+        " engine gives its requests up (default 20 leases)",
+    )
 
 
 def add_run_args(p: argparse.ArgumentParser) -> None:
@@ -152,6 +158,7 @@ def run_config_from_args(args: argparse.Namespace) -> RunConfig:
         pools=pools_from_args(args, backend),
         chaos_trace=trace_from_args(args),
         chaos_seed=args.chaos_seed,
+        max_batch_s=args.max_batch_s,
         deadline_s=args.deadline_s,
         replan_s=args.replan_s,
         batch_size=args.batch_size,
@@ -322,6 +329,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
         quiet=args.quiet,
         pool=args.pool,
         price=args.price_per_gpu_hour,
+        max_batch_s=args.max_batch_s,
     )
     worker.install_signal_handlers()
     reason = worker.run()
