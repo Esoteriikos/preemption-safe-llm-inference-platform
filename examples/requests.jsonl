@@ -1,0 +1,200 @@
+{"id": "req-000000", "prompt": "Explain the rules of chess in 4 sentences.", "max_tokens": 18, "temperature": 0.0}
+{"id": "req-000001", "prompt": "Explain how to brew tea in 4 sentences.", "max_tokens": 41, "temperature": 0.0}
+{"id": "req-000002", "prompt": "Explain how to brew tea in 4 sentences.", "max_tokens": 38, "temperature": 0.0}
+{"id": "req-000003", "prompt": "Explain why the sky is blue in 2 sentences.", "max_tokens": 48, "temperature": 0.0}
+{"id": "req-000004", "prompt": "Explain how a transistor switches in 3 sentences.", "max_tokens": 24, "temperature": 0.0}
+{"id": "req-000005", "prompt": "Explain why bread rises in 3 sentences.", "max_tokens": 50, "temperature": 0.0}
+{"id": "req-000006", "prompt": "Explain why the sky is blue in 2 sentences.", "max_tokens": 35, "temperature": 0.0}
+{"id": "req-000007", "prompt": "Explain why bread rises in 1 sentences.", "max_tokens": 59, "temperature": 0.0}
+{"id": "req-000008", "prompt": "Explain where rivers get their water in 4 sentences.", "max_tokens": 51, "temperature": 0.0}
+{"id": "req-000009", "prompt": "Explain why bread rises in 3 sentences.", "max_tokens": 43, "temperature": 0.0}
+{"id": "req-000010", "prompt": "Explain where rivers get their water in 2 sentences.", "max_tokens": 51, "temperature": 0.0}
+{"id": "req-000011", "prompt": "Explain how glass is made in 4 sentences.", "max_tokens": 49, "temperature": 0.0}
+{"id": "req-000012", "prompt": "Explain how to brew tea in 1 sentences.", "max_tokens": 51, "temperature": 0.0}
+{"id": "req-000013", "prompt": "Explain the history of the bicycle in 1 sentences.", "max_tokens": 62, "temperature": 0.0}
+{"id": "req-000014", "prompt": "Explain the rules of chess in 1 sentences.", "max_tokens": 55, "temperature": 0.0}
+{"id": "req-000015", "prompt": "Explain how glass is made in 3 sentences.", "max_tokens": 31, "temperature": 0.0}
+{"id": "req-000016", "prompt": "Explain where rivers get their water in 1 sentences.", "max_tokens": 28, "temperature": 0.0}
+{"id": "req-000017", "prompt": "Explain why the sky is blue in 2 sentences.", "max_tokens": 31, "temperature": 0.0}
+{"id": "req-000018", "prompt": "Explain how a transistor switches in 4 sentences.", "max_tokens": 21, "temperature": 0.0}
+{"id": "req-000019", "prompt": "Explain why bread rises in 3 sentences.", "max_tokens": 48, "temperature": 0.0}
+{"id": "req-000020", "prompt": "Explain how glass is made in 1 sentences.", "max_tokens": 35, "temperature": 0.0}
+{"id": "req-000021", "prompt": "Explain the life of a honeybee in 3 sentences.", "max_tokens": 61, "temperature": 0.0}
+{"id": "req-000022", "prompt": "Explain why bread rises in 3 sentences.", "max_tokens": 50, "temperature": 0.0}
+{"id": "req-000023", "prompt": "Explain what a tide is in 3 sentences.", "max_tokens": 44, "temperature": 0.0}
+{"id": "req-000024", "prompt": "Explain why bread rises in 4 sentences.", "max_tokens": 36, "temperature": 0.0}
+{"id": "req-000025", "prompt": "Explain why the sky is blue in 2 sentences.", "max_tokens": 34, "temperature": 0.0}
+{"id": "req-000026", "prompt": "Explain how a transistor switches in 2 sentences.", "max_tokens": 27, "temperature": 0.0}
+{"id": "req-000027", "prompt": "Explain the history of the bicycle in 3 sentences.", "max_tokens": 46, "temperature": 0.0}
+{"id": "req-000028", "prompt": "Explain why bread rises in 1 sentences.", "max_tokens": 59, "temperature": 0.0}
+{"id": "req-000029", "prompt": "Explain how a transistor switches in 2 sentences.", "max_tokens": 18, "temperature": 0.0}
+{"id": "req-000030", "prompt": "Explain why bread rises in 4 sentences.", "max_tokens": 61, "temperature": 0.0}
+{"id": "req-000031", "prompt": "Explain the life of a honeybee in 3 sentences.", "max_tokens": 49, "temperature": 0.0}
+{"id": "req-000032", "prompt": "Explain what a tide is in 2 sentences.", "max_tokens": 59, "temperature": 0.0}
+{"id": "req-000033", "prompt": "Explain why the sky is blue in 4 sentences.", "max_tokens": 53, "temperature": 0.0}
+{"id": "req-000034", "prompt": "Explain how to brew tea in 4 sentences.", "max_tokens": 47, "temperature": 0.0}
+{"id": "req-000035", "prompt": "Explain where rivers get their water in 1 sentences.", "max_tokens": 36, "temperature": 0.0}
+{"id": "req-000036", "prompt": "Explain why the sky is blue in 1 sentences.", "max_tokens": 47, "temperature": 0.0}
+{"id": "req-000037", "prompt": "Explain why the sky is blue in 3 sentences.", "max_tokens": 28, "temperature": 0.0}
+{"id": "req-000038", "prompt": "Explain what a tide is in 1 sentences.", "max_tokens": 62, "temperature": 0.0}
+{"id": "req-000039", "prompt": "Explain how to brew tea in 1 sentences.", "max_tokens": 61, "temperature": 0.0}
+{"id": "req-000040", "prompt": "Explain what a tide is in 3 sentences.", "max_tokens": 26, "temperature": 0.0}
+{"id": "req-000041", "prompt": "Explain where rivers get their water in 4 sentences.", "max_tokens": 19, "temperature": 0.0}
+{"id": "req-000042", "prompt": "Explain why bread rises in 2 sentences.", "max_tokens": 60, "temperature": 0.0}
+{"id": "req-000043", "prompt": "Explain what a tide is in 1 sentences.", "max_tokens": 52, "temperature": 0.0}
+{"id": "req-000044", "prompt": "Explain the life of a honeybee in 1 sentences.", "max_tokens": 17, "temperature": 0.0}
+{"id": "req-000045", "prompt": "Explain why bread rises in 2 sentences.", "max_tokens": 54, "temperature": 0.0}
+{"id": "req-000046", "prompt": "Explain why the sky is blue in 1 sentences.", "max_tokens": 41, "temperature": 0.0}
+{"id": "req-000047", "prompt": "Explain why bread rises in 3 sentences.", "max_tokens": 23, "temperature": 0.0}
+{"id": "req-000048", "prompt": "Explain the history of the bicycle in 1 sentences.", "max_tokens": 28, "temperature": 0.0}
+{"id": "req-000049", "prompt": "Explain how a transistor switches in 1 sentences.", "max_tokens": 46, "temperature": 0.0}
+{"id": "req-000050", "prompt": "Explain what a tide is in 1 sentences.", "max_tokens": 59, "temperature": 0.0}
+{"id": "req-000051", "prompt": "Explain the history of the bicycle in 4 sentences.", "max_tokens": 55, "temperature": 0.0}
+{"id": "req-000052", "prompt": "Explain why bread rises in 3 sentences.", "max_tokens": 20, "temperature": 0.0}
+{"id": "req-000053", "prompt": "Explain what a tide is in 1 sentences.", "max_tokens": 57, "temperature": 0.0}
+{"id": "req-000054", "prompt": "Explain how to brew tea in 3 sentences.", "max_tokens": 43, "temperature": 0.0}
+{"id": "req-000055", "prompt": "Explain how a transistor switches in 1 sentences.", "max_tokens": 48, "temperature": 0.0}
+{"id": "req-000056", "prompt": "Explain how glass is made in 1 sentences.", "max_tokens": 54, "temperature": 0.0}
+{"id": "req-000057", "prompt": "Explain why bread rises in 4 sentences.", "max_tokens": 28, "temperature": 0.0}
+{"id": "req-000058", "prompt": "Explain how to brew tea in 3 sentences.", "max_tokens": 62, "temperature": 0.0}
+{"id": "req-000059", "prompt": "Explain how glass is made in 2 sentences.", "max_tokens": 60, "temperature": 0.0}
+{"id": "req-000060", "prompt": "Explain what a tide is in 1 sentences.", "max_tokens": 59, "temperature": 0.0}
+{"id": "req-000061", "prompt": "Explain how a transistor switches in 2 sentences.", "max_tokens": 37, "temperature": 0.0}
+{"id": "req-000062", "prompt": "Explain the life of a honeybee in 3 sentences.", "max_tokens": 23, "temperature": 0.0}
+{"id": "req-000063", "prompt": "Explain why the sky is blue in 4 sentences.", "max_tokens": 58, "temperature": 0.0}
+{"id": "req-000064", "prompt": "Explain how a transistor switches in 1 sentences.", "max_tokens": 46, "temperature": 0.0}
+{"id": "req-000065", "prompt": "Explain the rules of chess in 3 sentences.", "max_tokens": 57, "temperature": 0.0}
+{"id": "req-000066", "prompt": "Explain where rivers get their water in 4 sentences.", "max_tokens": 58, "temperature": 0.0}
+{"id": "req-000067", "prompt": "Explain how to brew tea in 2 sentences.", "max_tokens": 51, "temperature": 0.0}
+{"id": "req-000068", "prompt": "Explain the history of the bicycle in 4 sentences.", "max_tokens": 63, "temperature": 0.0}
+{"id": "req-000069", "prompt": "Explain why bread rises in 3 sentences.", "max_tokens": 63, "temperature": 0.0}
+{"id": "req-000070", "prompt": "Explain the history of the bicycle in 3 sentences.", "max_tokens": 24, "temperature": 0.0}
+{"id": "req-000071", "prompt": "Explain what a tide is in 4 sentences.", "max_tokens": 38, "temperature": 0.0}
+{"id": "req-000072", "prompt": "Explain why the sky is blue in 3 sentences.", "max_tokens": 59, "temperature": 0.0}
+{"id": "req-000073", "prompt": "Explain where rivers get their water in 2 sentences.", "max_tokens": 61, "temperature": 0.0}
+{"id": "req-000074", "prompt": "Explain how to brew tea in 4 sentences.", "max_tokens": 63, "temperature": 0.0}
+{"id": "req-000075", "prompt": "Explain the rules of chess in 1 sentences.", "max_tokens": 16, "temperature": 0.0}
+{"id": "req-000076", "prompt": "Explain why the sky is blue in 2 sentences.", "max_tokens": 60, "temperature": 0.0}
+{"id": "req-000077", "prompt": "Explain where rivers get their water in 2 sentences.", "max_tokens": 31, "temperature": 0.0}
+{"id": "req-000078", "prompt": "Explain what a tide is in 4 sentences.", "max_tokens": 40, "temperature": 0.0}
+{"id": "req-000079", "prompt": "Explain why the sky is blue in 4 sentences.", "max_tokens": 18, "temperature": 0.0}
+{"id": "req-000080", "prompt": "Explain the rules of chess in 4 sentences.", "max_tokens": 58, "temperature": 0.0}
+{"id": "req-000081", "prompt": "Explain the history of the bicycle in 2 sentences.", "max_tokens": 44, "temperature": 0.0}
+{"id": "req-000082", "prompt": "Explain why bread rises in 3 sentences.", "max_tokens": 60, "temperature": 0.0}
+{"id": "req-000083", "prompt": "Explain how a transistor switches in 4 sentences.", "max_tokens": 49, "temperature": 0.0}
+{"id": "req-000084", "prompt": "Explain how glass is made in 1 sentences.", "max_tokens": 18, "temperature": 0.0}
+{"id": "req-000085", "prompt": "Explain how glass is made in 3 sentences.", "max_tokens": 35, "temperature": 0.0}
+{"id": "req-000086", "prompt": "Explain how glass is made in 1 sentences.", "max_tokens": 42, "temperature": 0.0}
+{"id": "req-000087", "prompt": "Explain what a tide is in 1 sentences.", "max_tokens": 62, "temperature": 0.0}
+{"id": "req-000088", "prompt": "Explain how a transistor switches in 1 sentences.", "max_tokens": 41, "temperature": 0.0}
+{"id": "req-000089", "prompt": "Explain the rules of chess in 3 sentences.", "max_tokens": 16, "temperature": 0.0}
+{"id": "req-000090", "prompt": "Explain what a tide is in 1 sentences.", "max_tokens": 61, "temperature": 0.0}
+{"id": "req-000091", "prompt": "Explain the history of the bicycle in 1 sentences.", "max_tokens": 28, "temperature": 0.0}
+{"id": "req-000092", "prompt": "Explain why bread rises in 2 sentences.", "max_tokens": 35, "temperature": 0.0}
+{"id": "req-000093", "prompt": "Explain how to brew tea in 2 sentences.", "max_tokens": 22, "temperature": 0.0}
+{"id": "req-000094", "prompt": "Explain how glass is made in 4 sentences.", "max_tokens": 56, "temperature": 0.0}
+{"id": "req-000095", "prompt": "Explain why bread rises in 1 sentences.", "max_tokens": 33, "temperature": 0.0}
+{"id": "req-000096", "prompt": "Explain how glass is made in 1 sentences.", "max_tokens": 32, "temperature": 0.0}
+{"id": "req-000097", "prompt": "Explain how a transistor switches in 3 sentences.", "max_tokens": 23, "temperature": 0.0}
+{"id": "req-000098", "prompt": "Explain how a transistor switches in 3 sentences.", "max_tokens": 17, "temperature": 0.0}
+{"id": "req-000099", "prompt": "Explain the history of the bicycle in 1 sentences.", "max_tokens": 29, "temperature": 0.0}
+{"id": "req-000100", "prompt": "Explain how to brew tea in 3 sentences.", "max_tokens": 39, "temperature": 0.0}
+{"id": "req-000101", "prompt": "Explain why the sky is blue in 1 sentences.", "max_tokens": 63, "temperature": 0.0}
+{"id": "req-000102", "prompt": "Explain why the sky is blue in 4 sentences.", "max_tokens": 61, "temperature": 0.0}
+{"id": "req-000103", "prompt": "Explain how glass is made in 4 sentences.", "max_tokens": 39, "temperature": 0.0}
+{"id": "req-000104", "prompt": "Explain the life of a honeybee in 2 sentences.", "max_tokens": 29, "temperature": 0.0}
+{"id": "req-000105", "prompt": "Explain the rules of chess in 3 sentences.", "max_tokens": 16, "temperature": 0.0}
+{"id": "req-000106", "prompt": "Explain how a transistor switches in 2 sentences.", "max_tokens": 33, "temperature": 0.0}
+{"id": "req-000107", "prompt": "Explain where rivers get their water in 3 sentences.", "max_tokens": 39, "temperature": 0.0}
+{"id": "req-000108", "prompt": "Explain why bread rises in 3 sentences.", "max_tokens": 55, "temperature": 0.0}
+{"id": "req-000109", "prompt": "Explain the history of the bicycle in 1 sentences.", "max_tokens": 33, "temperature": 0.0}
+{"id": "req-000110", "prompt": "Explain how a transistor switches in 2 sentences.", "max_tokens": 53, "temperature": 0.0}
+{"id": "req-000111", "prompt": "Explain how to brew tea in 3 sentences.", "max_tokens": 41, "temperature": 0.0}
+{"id": "req-000112", "prompt": "Explain the life of a honeybee in 2 sentences.", "max_tokens": 34, "temperature": 0.0}
+{"id": "req-000113", "prompt": "Explain why bread rises in 4 sentences.", "max_tokens": 62, "temperature": 0.0}
+{"id": "req-000114", "prompt": "Explain what a tide is in 1 sentences.", "max_tokens": 35, "temperature": 0.0}
+{"id": "req-000115", "prompt": "Explain how a transistor switches in 1 sentences.", "max_tokens": 35, "temperature": 0.0}
+{"id": "req-000116", "prompt": "Explain the rules of chess in 3 sentences.", "max_tokens": 35, "temperature": 0.0}
+{"id": "req-000117", "prompt": "Explain the rules of chess in 1 sentences.", "max_tokens": 22, "temperature": 0.0}
+{"id": "req-000118", "prompt": "Explain the life of a honeybee in 4 sentences.", "max_tokens": 46, "temperature": 0.0}
+{"id": "req-000119", "prompt": "Explain where rivers get their water in 3 sentences.", "max_tokens": 23, "temperature": 0.0}
+{"id": "req-000120", "prompt": "Explain how glass is made in 1 sentences.", "max_tokens": 60, "temperature": 0.0}
+{"id": "req-000121", "prompt": "Explain how glass is made in 4 sentences.", "max_tokens": 18, "temperature": 0.0}
+{"id": "req-000122", "prompt": "Explain how to brew tea in 3 sentences.", "max_tokens": 63, "temperature": 0.0}
+{"id": "req-000123", "prompt": "Explain how a transistor switches in 2 sentences.", "max_tokens": 56, "temperature": 0.0}
+{"id": "req-000124", "prompt": "Explain why the sky is blue in 4 sentences.", "max_tokens": 56, "temperature": 0.0}
+{"id": "req-000125", "prompt": "Explain why bread rises in 1 sentences.", "max_tokens": 21, "temperature": 0.0}
+{"id": "req-000126", "prompt": "Explain what a tide is in 2 sentences.", "max_tokens": 19, "temperature": 0.0}
+{"id": "req-000127", "prompt": "Explain the rules of chess in 1 sentences.", "max_tokens": 22, "temperature": 0.0}
+{"id": "req-000128", "prompt": "Explain the rules of chess in 3 sentences.", "max_tokens": 44, "temperature": 0.0}
+{"id": "req-000129", "prompt": "Explain how glass is made in 2 sentences.", "max_tokens": 43, "temperature": 0.0}
+{"id": "req-000130", "prompt": "Explain why bread rises in 3 sentences.", "max_tokens": 30, "temperature": 0.0}
+{"id": "req-000131", "prompt": "Explain how to brew tea in 2 sentences.", "max_tokens": 43, "temperature": 0.0}
+{"id": "req-000132", "prompt": "Explain what a tide is in 3 sentences.", "max_tokens": 23, "temperature": 0.0}
+{"id": "req-000133", "prompt": "Explain why bread rises in 1 sentences.", "max_tokens": 49, "temperature": 0.0}
+{"id": "req-000134", "prompt": "Explain how glass is made in 2 sentences.", "max_tokens": 23, "temperature": 0.0}
+{"id": "req-000135", "prompt": "Explain how glass is made in 4 sentences.", "max_tokens": 32, "temperature": 0.0}
+{"id": "req-000136", "prompt": "Explain what a tide is in 1 sentences.", "max_tokens": 29, "temperature": 0.0}
+{"id": "req-000137", "prompt": "Explain why the sky is blue in 2 sentences.", "max_tokens": 22, "temperature": 0.0}
+{"id": "req-000138", "prompt": "Explain what a tide is in 4 sentences.", "max_tokens": 40, "temperature": 0.0}
+{"id": "req-000139", "prompt": "Explain where rivers get their water in 2 sentences.", "max_tokens": 22, "temperature": 0.0}
+{"id": "req-000140", "prompt": "Explain why the sky is blue in 4 sentences.", "max_tokens": 25, "temperature": 0.0}
+{"id": "req-000141", "prompt": "Explain why the sky is blue in 4 sentences.", "max_tokens": 56, "temperature": 0.0}
+{"id": "req-000142", "prompt": "Explain the rules of chess in 4 sentences.", "max_tokens": 59, "temperature": 0.0}
+{"id": "req-000143", "prompt": "Explain where rivers get their water in 4 sentences.", "max_tokens": 47, "temperature": 0.0}
+{"id": "req-000144", "prompt": "Explain what a tide is in 2 sentences.", "max_tokens": 16, "temperature": 0.0}
+{"id": "req-000145", "prompt": "Explain where rivers get their water in 3 sentences.", "max_tokens": 36, "temperature": 0.0}
+{"id": "req-000146", "prompt": "Explain the history of the bicycle in 2 sentences.", "max_tokens": 32, "temperature": 0.0}
+{"id": "req-000147", "prompt": "Explain why the sky is blue in 2 sentences.", "max_tokens": 40, "temperature": 0.0}
+{"id": "req-000148", "prompt": "Explain why the sky is blue in 3 sentences.", "max_tokens": 61, "temperature": 0.0}
+{"id": "req-000149", "prompt": "Explain how glass is made in 1 sentences.", "max_tokens": 21, "temperature": 0.0}
+{"id": "req-000150", "prompt": "Explain the life of a honeybee in 1 sentences.", "max_tokens": 20, "temperature": 0.0}
+{"id": "req-000151", "prompt": "Explain what a tide is in 2 sentences.", "max_tokens": 18, "temperature": 0.0}
+{"id": "req-000152", "prompt": "Explain how to brew tea in 1 sentences.", "max_tokens": 64, "temperature": 0.0}
+{"id": "req-000153", "prompt": "Explain how glass is made in 3 sentences.", "max_tokens": 26, "temperature": 0.0}
+{"id": "req-000154", "prompt": "Explain how a transistor switches in 4 sentences.", "max_tokens": 39, "temperature": 0.0}
+{"id": "req-000155", "prompt": "Explain the life of a honeybee in 4 sentences.", "max_tokens": 49, "temperature": 0.0}
+{"id": "req-000156", "prompt": "Explain the life of a honeybee in 1 sentences.", "max_tokens": 52, "temperature": 0.0}
+{"id": "req-000157", "prompt": "Explain why bread rises in 1 sentences.", "max_tokens": 63, "temperature": 0.0}
+{"id": "req-000158", "prompt": "Explain the rules of chess in 2 sentences.", "max_tokens": 34, "temperature": 0.0}
+{"id": "req-000159", "prompt": "Explain the life of a honeybee in 4 sentences.", "max_tokens": 46, "temperature": 0.0}
+{"id": "req-000160", "prompt": "Explain the rules of chess in 2 sentences.", "max_tokens": 17, "temperature": 0.0}
+{"id": "req-000161", "prompt": "Explain the history of the bicycle in 2 sentences.", "max_tokens": 35, "temperature": 0.0}
+{"id": "req-000162", "prompt": "Explain the life of a honeybee in 3 sentences.", "max_tokens": 37, "temperature": 0.0}
+{"id": "req-000163", "prompt": "Explain why bread rises in 4 sentences.", "max_tokens": 32, "temperature": 0.0}
+{"id": "req-000164", "prompt": "Explain how to brew tea in 4 sentences.", "max_tokens": 40, "temperature": 0.0}
+{"id": "req-000165", "prompt": "Explain the rules of chess in 1 sentences.", "max_tokens": 26, "temperature": 0.0}
+{"id": "req-000166", "prompt": "Explain how a transistor switches in 2 sentences.", "max_tokens": 34, "temperature": 0.0}
+{"id": "req-000167", "prompt": "Explain where rivers get their water in 1 sentences.", "max_tokens": 18, "temperature": 0.0}
+{"id": "req-000168", "prompt": "Explain how glass is made in 4 sentences.", "max_tokens": 25, "temperature": 0.0}
+{"id": "req-000169", "prompt": "Explain how glass is made in 1 sentences.", "max_tokens": 59, "temperature": 0.0}
+{"id": "req-000170", "prompt": "Explain how a transistor switches in 3 sentences.", "max_tokens": 42, "temperature": 0.0}
+{"id": "req-000171", "prompt": "Explain the history of the bicycle in 4 sentences.", "max_tokens": 40, "temperature": 0.0}
+{"id": "req-000172", "prompt": "Explain how glass is made in 1 sentences.", "max_tokens": 22, "temperature": 0.0}
+{"id": "req-000173", "prompt": "Explain how glass is made in 2 sentences.", "max_tokens": 17, "temperature": 0.0}
+{"id": "req-000174", "prompt": "Explain the history of the bicycle in 2 sentences.", "max_tokens": 56, "temperature": 0.0}
+{"id": "req-000175", "prompt": "Explain where rivers get their water in 1 sentences.", "max_tokens": 60, "temperature": 0.0}
+{"id": "req-000176", "prompt": "Explain the life of a honeybee in 3 sentences.", "max_tokens": 28, "temperature": 0.0}
+{"id": "req-000177", "prompt": "Explain the rules of chess in 4 sentences.", "max_tokens": 23, "temperature": 0.0}
+{"id": "req-000178", "prompt": "Explain the history of the bicycle in 4 sentences.", "max_tokens": 55, "temperature": 0.0}
+{"id": "req-000179", "prompt": "Explain where rivers get their water in 1 sentences.", "max_tokens": 59, "temperature": 0.0}
+{"id": "req-000180", "prompt": "Explain why the sky is blue in 3 sentences.", "max_tokens": 24, "temperature": 0.0}
+{"id": "req-000181", "prompt": "Explain the rules of chess in 3 sentences.", "max_tokens": 63, "temperature": 0.0}
+{"id": "req-000182", "prompt": "Explain why bread rises in 2 sentences.", "max_tokens": 18, "temperature": 0.0}
+{"id": "req-000183", "prompt": "Explain the rules of chess in 4 sentences.", "max_tokens": 39, "temperature": 0.0}
+{"id": "req-000184", "prompt": "Explain what a tide is in 4 sentences.", "max_tokens": 38, "temperature": 0.0}
+{"id": "req-000185", "prompt": "Explain why bread rises in 1 sentences.", "max_tokens": 18, "temperature": 0.0}
+{"id": "req-000186", "prompt": "Explain how glass is made in 3 sentences.", "max_tokens": 17, "temperature": 0.0}
+{"id": "req-000187", "prompt": "Explain the life of a honeybee in 2 sentences.", "max_tokens": 30, "temperature": 0.0}
+{"id": "req-000188", "prompt": "Explain why bread rises in 4 sentences.", "max_tokens": 48, "temperature": 0.0}
+{"id": "req-000189", "prompt": "Explain how to brew tea in 1 sentences.", "max_tokens": 25, "temperature": 0.0}
+{"id": "req-000190", "prompt": "Explain the rules of chess in 4 sentences.", "max_tokens": 21, "temperature": 0.0}
+{"id": "req-000191", "prompt": "Explain why bread rises in 4 sentences.", "max_tokens": 20, "temperature": 0.0}
+{"id": "req-000192", "prompt": "Explain why bread rises in 4 sentences.", "max_tokens": 25, "temperature": 0.0}
+{"id": "req-000193", "prompt": "Explain the history of the bicycle in 4 sentences.", "max_tokens": 43, "temperature": 0.0}
+{"id": "req-000194", "prompt": "Explain the rules of chess in 1 sentences.", "max_tokens": 47, "temperature": 0.0}
+{"id": "req-000195", "prompt": "Explain where rivers get their water in 3 sentences.", "max_tokens": 21, "temperature": 0.0}
+{"id": "req-000196", "prompt": "Explain where rivers get their water in 1 sentences.", "max_tokens": 23, "temperature": 0.0}
+{"id": "req-000197", "prompt": "Explain where rivers get their water in 1 sentences.", "max_tokens": 38, "temperature": 0.0}
+{"id": "req-000198", "prompt": "Explain where rivers get their water in 2 sentences.", "max_tokens": 16, "temperature": 0.0}
+{"id": "req-000199", "prompt": "Explain what a tide is in 3 sentences.", "max_tokens": 20, "temperature": 0.0}
