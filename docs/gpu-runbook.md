@@ -1,0 +1,51 @@
+# GPU runbook
+
+The commands that fill the README results tables, in order. Each needs a CUDA machine with vLLM installed (`uv sync --group dev --extra vllm`). Times are for one 24 GB GPU (an A10G or L4 class card) and `Qwen/Qwen2.5-7B-Instruct`; a 0.5B model runs each step in a fraction of the time and is fine for a first pass. Commit the JSON files under `results/` and copy the printed numbers into the README row named for each step.
+
+Before the first step:
+
+```
+uv run pytest -m gpu            # end-to-end run, kill and resume with vLLM; about 5 minutes
+```
+
+## 1. One result per request under random kills
+
+Fills: README, "Exactly one result per request under random kills". About 40 minutes.
+
+```
+uv run presafe gen --count 10000 --out requests.jsonl
+uv run presafe run --job jobs/chaos --requests requests.jsonl --workers 2 \
+    --model Qwen/Qwen2.5-7B-Instruct --batch-size 16 --lease-s 60 \
+    --chaos-mean-s 60 --chaos-hard-fraction 0.5 --grace-s 30 --json > results/chaos_10k.json
+uv run presafe results --job jobs/chaos
+```
+
+Row: `done`, `results`, `total - result rows`, `pending + leased`, `kills_soft / kills_hard`, `workers_total`, `wasted_s` from the JSON; the GPU from `nvidia-smi`; the commit from `git rev-parse --short HEAD`. Two workers on one GPU need `--backend-opt gpu_memory_utilization=0.45` each, or run with `--workers 1`.
+
+## 2. Platform against the baseline
+
+Fills: README, "Against the baseline: one process that restarts from scratch". About 2 hours; the `60` row's baseline may hit the 1 hour timeout, which is itself the result.
+
+```
+uv run python scripts/compare_baseline.py --model Qwen/Qwen2.5-7B-Instruct \
+    --requests 2000 --workers 1 --chaos-mean-s none,600,180,60 \
+    --out results/baseline_comparison.json
+```
+
+The script prints the table rows in README order.
+
+## 3. Checkpoint policy sweep
+
+Fills: README, "Checkpoint policy: batch size and lease length". About 3 hours (nine runs).
+
+```
+uv run python scripts/policy_sweep.py --model Qwen/Qwen2.5-7B-Instruct --requests 2000 \
+    --workers 2 --chaos-mean-s 120 --batch-sizes 4,16,64 --leases 15,60,240 \
+    --out results/policy_sweep.json
+```
+
+Two workers on one GPU: add `--backend-opt gpu_memory_utilization=0.45`.
+
+## After the runs
+
+Update `PLAN.md` `## Status`: the level line and the list of open runs. Commit the three JSON files and the README rows in one `docs/` PR.
