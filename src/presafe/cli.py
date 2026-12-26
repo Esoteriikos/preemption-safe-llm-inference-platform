@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__
 from .backends.base import BackendConfig
-from .chaos import ChaosConfig
+from .chaos import ChaosConfig, TraceKill, read_trace, write_trace
 from .coordinator import Coordinator, RunConfig
 from .job import (
     DEFAULT_GROUP_BY,
@@ -71,6 +71,12 @@ def add_run_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--chaos-seed", type=int, default=0)
     g.add_argument("--chaos-max-kills", type=int, help="stop injecting after this many kills")
     g.add_argument(
+        "--chaos-trace",
+        metavar="CSV",
+        help="replay recorded kills (t_s,kind[,pool]) instead of a random schedule;"
+        " presafe trace writes one from a finished job",
+    )
+    g.add_argument(
         "--restart-delay-s",
         type=float,
         default=0.0,
@@ -121,6 +127,15 @@ def pools_from_args(args: argparse.Namespace, backend: BackendConfig) -> list:
         raise JobError(str(exc)) from None
 
 
+def trace_from_args(args: argparse.Namespace) -> list[TraceKill]:
+    if not getattr(args, "chaos_trace", None):
+        return []
+    try:
+        return read_trace(args.chaos_trace)
+    except (OSError, ValueError) as exc:
+        raise JobError(str(exc)) from None
+
+
 def run_config_from_args(args: argparse.Namespace) -> RunConfig:
     chaos = None
     if args.chaos_mean_s is not None:
@@ -135,6 +150,8 @@ def run_config_from_args(args: argparse.Namespace) -> RunConfig:
         workers=args.workers,
         backend=backend,
         pools=pools_from_args(args, backend),
+        chaos_trace=trace_from_args(args),
+        chaos_seed=args.chaos_seed,
         deadline_s=args.deadline_s,
         replan_s=args.replan_s,
         batch_size=args.batch_size,
@@ -363,6 +380,112 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0 if result.deadline_met else 3
 
 
+def cmd_trace(args: argparse.Namespace) -> int:
+    """Write the kills of a job's runs as a trace, seconds from the start of each run."""
+    job = JobDir(Path(args.job))
+    job.read_meta()
+    kills: list[TraceKill] = []
+    with Store(job.state_file) as store:
+        runs = store.runs()
+        if not runs:
+            raise JobError("the job has no runs yet")
+        starts = sorted(r["started_at"] for r in runs)
+        for kind in ("kill_soft", "kill_hard"):
+            for ev in store.events(kind):
+                run_start = max((s for s in starts if s <= ev["ts"]), default=starts[0])
+                detail = json.loads(ev["detail"]) if ev.get("detail") else {}
+                pool = detail.get("pool") if isinstance(detail, dict) else None
+                kills.append(TraceKill(ev["ts"] - run_start, kind == "kill_hard", pool))
+    kills.sort(key=lambda k: k.t_s)
+    write_trace(args.out, kills)
+    print(f"wrote {len(kills)} kills to {args.out}")
+    return 0
+
+
+def cmd_simulate(args: argparse.Namespace) -> int:
+    from .simulate import (
+        SimConfig,
+        format_sim,
+        lengths_from_requests,
+        mean_lengths,
+        simulate,
+        simulate_baseline,
+        sweep_mean_interval,
+    )
+
+    if args.requests:
+        lengths = lengths_from_requests(read_requests(Path(args.requests)))
+    elif args.count:
+        lengths = mean_lengths(args.count, args.mean_tokens)
+    else:
+        raise JobError("simulate needs --requests FILE or --count N")
+    chaos = None
+    if args.chaos_mean_s is not None:
+        chaos = ChaosConfig(
+            mean_interval_s=args.chaos_mean_s,
+            hard_fraction=args.chaos_hard_fraction,
+            seed=args.chaos_seed,
+            max_kills=args.chaos_max_kills,
+        )
+    cfg = SimConfig(
+        lengths=lengths,
+        workers=args.workers,
+        batch_size=args.batch_size,
+        lease_s=args.lease_s,
+        per_token_s=args.per_token_s,
+        prefill_s=args.prefill_s,
+        startup_s=args.startup_s,
+        chaos=chaos,
+        trace=trace_from_args(args),
+        chaos_seed=args.chaos_seed,
+        restart_delay_s=args.restart_delay_s,
+        grace_s=args.grace_s,
+        poll_s=0.2,
+        price_per_gpu_hour=args.price_per_gpu_hour,
+        commit_s=args.commit_s,
+        timeout_s=args.timeout_s,
+    )
+    if args.sweep:
+        intervals = [None if p in ("none", "0") else float(p) for p in args.sweep.split(",")]
+        rows = sweep_mean_interval(cfg, intervals, seeds=args.seeds)
+        if args.json:
+            print(json.dumps({"params": cfg.params(), "rows": rows}, indent=1))
+        else:
+            print(
+                "| mean s between kills | platform time s | baseline time s | platform wasted %"
+                " | baseline wasted % | platform cost $ | baseline cost $ |"
+            )
+            print("|---|---|---|---|---|---|---|")
+            for r in rows:
+                m = "none" if r["mean_interval_s"] is None else f"{r['mean_interval_s']:g}"
+                bw = (
+                    f"{r['baseline_wall_s']:.0f}"
+                    if r["baseline_finished"] == r["runs"]
+                    else f"unfinished in {r['runs'] - r['baseline_finished']}/{r['runs']} runs"
+                )
+                print(
+                    f"| {m} | {r['wall_s']:.0f} | {bw} | {r['wasted_fraction'] * 100:.1f}"
+                    f" | {r['baseline_wasted_fraction'] * 100:.1f} | {r['cost']:.2f}"
+                    f" | {r['baseline_cost']:.2f} |"
+                )
+        return 0
+    result = simulate(cfg)
+    base = simulate_baseline(cfg)
+    if args.json:
+        print(
+            json.dumps(
+                {"params": cfg.params(), "platform": result.to_dict(), "baseline": base.to_dict()},
+                indent=1,
+            )
+        )
+    else:
+        print("platform")
+        print(format_sim(result))
+        print("baseline (one process, restart from scratch)")
+        print(format_sim(base))
+    return 0 if result.finished else 3
+
+
 def cmd_snapshot(args: argparse.Namespace) -> int:
     from .backends.vllm_backend import make_snapshot
 
@@ -469,6 +592,43 @@ def build_parser() -> argparse.ArgumentParser:
     add_worker_args(p)
     add_backend_args(p)
     p.set_defaults(func=cmd_worker)
+
+    p = sub.add_parser("trace", help="write the kills of a job as a replayable trace")
+    p.add_argument("--job", required=True)
+    p.add_argument("--out", required=True, help="CSV with t_s,kind,pool")
+    p.set_defaults(func=cmd_trace)
+
+    p = sub.add_parser(
+        "simulate",
+        help="predict time, waste and cost of a job under a kill schedule or trace",
+    )
+    p.add_argument("--requests", help="request file; each request runs to its max_tokens")
+    p.add_argument("--count", type=int, help="instead of --requests: this many requests")
+    p.add_argument("--mean-tokens", type=int, default=128, help="tokens per request with --count")
+    p.add_argument("--workers", type=int, default=2)
+    p.add_argument("--batch-size", type=int, default=16)
+    p.add_argument("--lease-s", type=float, default=30.0)
+    p.add_argument("--per-token-s", type=float, required=True, help="one decode step, whole batch")
+    p.add_argument("--prefill-s", type=float, default=0.0, help="per request")
+    p.add_argument("--startup-s", type=float, default=0.0, help="process start to model loaded")
+    p.add_argument("--commit-s", type=float, default=0.0, help="store overhead per result")
+    p.add_argument("--chaos-mean-s", type=float)
+    p.add_argument("--chaos-hard-fraction", type=float, default=0.5)
+    p.add_argument("--chaos-seed", type=int, default=0)
+    p.add_argument("--chaos-max-kills", type=int)
+    p.add_argument("--chaos-trace", metavar="CSV")
+    p.add_argument("--restart-delay-s", type=float, default=0.0)
+    p.add_argument("--grace-s", type=float, default=5.0)
+    p.add_argument("--price-per-gpu-hour", type=float, default=2.0)
+    p.add_argument("--timeout-s", type=float)
+    p.add_argument(
+        "--sweep",
+        metavar="LIST",
+        help="mean seconds between kills to compare, e.g. none,600,180,60; prints a table",
+    )
+    p.add_argument("--seeds", type=int, default=5, help="runs per sweep point")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_simulate)
 
     p = sub.add_parser(
         "snapshot", help="serialize a model with tensorizer for fast worker cold starts"
