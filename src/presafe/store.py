@@ -252,21 +252,22 @@ class Store:
 
     def renew(
         self, worker_id: str, leases: list[Lease], lease_s: float, now: float | None = None
-    ) -> int:
-        """Extend the leases this worker still owns. Returns how many were extended."""
+    ) -> set[str]:
+        """Extend the leases this worker still owns. Returns the ids that were extended."""
         now = time.time() if now is None else now
         if not leases:
-            return 0
+            return set()
+        renewed: set[str] = set()
         with self._tx() as c:
-            total = 0
             for lease in leases:
                 cur = c.execute(
                     "UPDATE requests SET lease_expires = ? WHERE id = ? AND state = 'leased'"
                     " AND lease_owner = ? AND lease_gen = ?",
                     (now + lease_s, lease.request.id, worker_id, lease.gen),
                 )
-                total += cur.rowcount
-            return total
+                if cur.rowcount:
+                    renewed.add(lease.request.id)
+        return renewed
 
     def complete(
         self, worker_id: str, lease: Lease, result: Result, now: float | None = None

@@ -3,7 +3,257 @@
 from __future__ import annotations
 
 import argparse
+import json
+import random
 import sys
+import time
+from pathlib import Path
+
+from . import __version__
+from .backends.base import BackendConfig
+from .chaos import ChaosConfig
+from .coordinator import Coordinator, RunConfig
+from .job import JobDir, JobError, Request, new_meta, read_requests, write_jsonl
+from .status import compute_status, format_status, render_html
+from .store import Store
+
+
+def add_backend_args(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("backend")
+    g.add_argument("--backend", default="fake", choices=["fake", "transformers", "vllm"])
+    g.add_argument("--model", help="model name or path (transformers, vllm)")
+    g.add_argument(
+        "--per-token-s",
+        type=float,
+        default=0.01,
+        help="fake: seconds per decode step (default 0.01)",
+    )
+    g.add_argument(
+        "--startup-s", type=float, default=0.0, help="fake: simulated model load time (default 0)"
+    )
+    g.add_argument("--device", default="cpu", help="transformers: torch device (default cpu)")
+    g.add_argument("--seed", type=int, default=0, help="fake: output seed (default 0)")
+    g.add_argument(
+        "--backend-opt",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="extra backend option, repeatable",
+    )
+
+
+def add_worker_args(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("worker")
+    g.add_argument("--batch-size", type=int, default=16, help="requests per lease (default 16)")
+    g.add_argument(
+        "--lease-s", type=float, default=30.0, help="lease length in seconds (default 30)"
+    )
+
+
+def add_run_args(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("run")
+    g.add_argument("--workers", type=int, default=2, help="worker processes to keep alive")
+    g.add_argument(
+        "--chaos-mean-s",
+        type=float,
+        help="kill a random worker every N seconds on average (Poisson); off by default",
+    )
+    g.add_argument(
+        "--chaos-hard-fraction",
+        type=float,
+        default=0.5,
+        help="share of kills that are hard (no notice), default 0.5",
+    )
+    g.add_argument("--chaos-seed", type=int, default=0)
+    g.add_argument(
+        "--restart-delay-s",
+        type=float,
+        default=0.0,
+        help="seconds until a replacement worker starts after one exits",
+    )
+    g.add_argument(
+        "--grace-s", type=float, default=5.0, help="seconds between a soft kill and the hard kill"
+    )
+    g.add_argument("--price-per-gpu-hour", type=float, default=2.0, help="for the cost view")
+    g.add_argument("--timeout-s", type=float, help="give up after this many seconds")
+    g.add_argument("--verbose", action="store_true", help="show worker and coordinator logs")
+    g.add_argument("--json", action="store_true", help="print the summary as JSON")
+
+
+def backend_from_args(args: argparse.Namespace) -> BackendConfig:
+    extra = {}
+    for opt in args.backend_opt:
+        if "=" not in opt:
+            raise SystemExit(f"--backend-opt expects KEY=VALUE, got {opt!r}")
+        k, v = opt.split("=", 1)
+        extra[k] = v
+    return BackendConfig(
+        name=args.backend,
+        model=args.model,
+        per_token_s=args.per_token_s,
+        startup_s=args.startup_s,
+        device=args.device,
+        seed=args.seed,
+        extra=extra,
+    )
+
+
+def run_config_from_args(args: argparse.Namespace) -> RunConfig:
+    chaos = None
+    if args.chaos_mean_s is not None:
+        chaos = ChaosConfig(
+            mean_interval_s=args.chaos_mean_s,
+            hard_fraction=args.chaos_hard_fraction,
+            seed=args.chaos_seed,
+        )
+    return RunConfig(
+        workers=args.workers,
+        backend=backend_from_args(args),
+        batch_size=args.batch_size,
+        lease_s=args.lease_s,
+        chaos=chaos,
+        restart_delay_s=args.restart_delay_s,
+        grace_s=args.grace_s,
+        price_per_gpu_hour=args.price_per_gpu_hour,
+        timeout_s=args.timeout_s,
+        quiet_workers=not args.verbose,
+        verbose=args.verbose,
+    )
+
+
+# ---- commands ---------------------------------------------------------------------
+
+
+def submit(requests_path: Path, job_path: Path, name: str | None = None) -> int:
+    """Create a job directory from a request file. Returns the request count."""
+    job = JobDir(job_path)
+    if job.exists():
+        raise JobError(f"{job_path} already holds a job; choose another directory or resume it")
+    requests = read_requests(requests_path)
+    job.root.mkdir(parents=True, exist_ok=True)
+    write_jsonl(job.requests_file, (r.to_line() for r in requests))
+    with Store(job.state_file) as store:
+        store.load_requests(requests)
+    job.write_meta(new_meta(name or job_path.name, requests_path, requests))
+    return len(requests)
+
+
+def cmd_submit(args: argparse.Namespace) -> int:
+    n = submit(Path(args.requests), Path(args.job), args.name)
+    print(f"submitted {n} requests to {args.job}")
+    return 0
+
+
+def cmd_run(args: argparse.Namespace, *, resume: bool = False) -> int:
+    job = JobDir(Path(args.job))
+    if not job.exists():
+        if resume or not getattr(args, "requests", None):
+            raise JobError(f"{args.job} is not a job directory; submit first or pass --requests")
+        n = submit(Path(args.requests), job.root)
+        if not args.json:
+            print(f"submitted {n} requests to {args.job}", flush=True)
+    cfg = run_config_from_args(args)
+    result = Coordinator(job.root, cfg).run()
+    meta = job.read_meta()
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=1))
+    else:
+        print(format_status(result.status, meta["name"]))
+        if result.finished:
+            print(f"finished in {result.wall_s:.1f}s; results: presafe results --job {args.job}")
+        elif result.timed_out:
+            print(f"timed out after {result.wall_s:.1f}s; resume: presafe resume --job {args.job}")
+        elif result.interrupted:
+            print(
+                f"interrupted after {result.wall_s:.1f}s; resume: presafe resume --job {args.job}"
+            )
+    if result.finished:
+        return 0
+    return 130 if result.interrupted else 3
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    job = JobDir(Path(args.job))
+    meta = job.read_meta()
+    now = time.time()
+    with Store(job.state_file) as store:
+        st = compute_status(store, args.price_per_gpu_hour, now=now)
+        workers = store.workers()
+    if args.html:
+        Path(args.html).write_text(render_html(st, meta["name"], workers, now), encoding="utf-8")
+    if args.json:
+        print(json.dumps(st.to_dict(), indent=1))
+    else:
+        print(format_status(st, meta["name"]))
+        if args.html:
+            print(f"wrote {args.html}")
+    return 0
+
+
+def cmd_results(args: argparse.Namespace) -> int:
+    job = JobDir(Path(args.job))
+    job.read_meta()
+    out = Path(args.out) if args.out else job.results_file
+    with Store(job.state_file) as store:
+        counts = store.counts()
+        if not counts.finished and not args.partial:
+            raise JobError(
+                f"job has {counts.done} of {counts.total} results; pass --partial to export anyway"
+            )
+        n = write_jsonl(out, (r.to_line() for r in store.results()))
+    print(f"wrote {n} results to {out}")
+    return 0
+
+
+def cmd_worker(args: argparse.Namespace) -> int:
+    from .worker import Worker
+
+    worker = Worker(
+        Path(args.job),
+        backend_from_args(args),
+        batch_size=args.batch_size,
+        lease_s=args.lease_s,
+        worker_id=args.worker_id,
+        quiet=args.quiet,
+    )
+    worker.install_signal_handlers()
+    reason = worker.run()
+    return 0 if reason in ("finished", "stopped") else 1
+
+
+TOPICS = (
+    "the history of the bicycle",
+    "why bread rises",
+    "how a transistor switches",
+    "what a tide is",
+    "how to brew tea",
+    "where rivers get their water",
+    "the rules of chess",
+    "how glass is made",
+    "the life of a honeybee",
+    "why the sky is blue",
+)
+
+
+def cmd_gen(args: argparse.Namespace) -> int:
+    rng = random.Random(args.seed)
+    lo, hi = args.min_tokens, args.max_tokens
+    lines = []
+    for i in range(args.count):
+        topic = rng.choice(TOPICS)
+        req = Request(
+            id=f"req-{i:06d}",
+            prompt=f"Explain {topic} in {rng.randint(1, 4)} sentences.",
+            max_tokens=rng.randint(lo, hi),
+            params={"temperature": 0.0},
+        )
+        lines.append(req.to_line())
+    n = write_jsonl(Path(args.out), lines)
+    print(f"wrote {n} requests to {args.out}")
+    return 0
+
+
+# ---- parser -----------------------------------------------------------------------
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -11,8 +261,59 @@ def build_parser() -> argparse.ArgumentParser:
         prog="presafe",
         description="Batch LLM inference that survives workers being killed at any time.",
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
-    parser.add_subparsers(dest="command", metavar="command")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="command", metavar="command")
+
+    p = sub.add_parser("submit", help="create a job directory from a JSONL request file")
+    p.add_argument("requests", help="JSONL file: {id, prompt, max_tokens, ...} per line")
+    p.add_argument("--job", required=True, help="job directory to create")
+    p.add_argument("--name")
+    p.set_defaults(func=cmd_submit)
+
+    p = sub.add_parser("run", help="run a job with N workers until every request is done")
+    p.add_argument("--job", required=True)
+    p.add_argument("--requests", help="submit this file first if the job does not exist yet")
+    add_run_args(p)
+    add_worker_args(p)
+    add_backend_args(p)
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("resume", help="continue an interrupted job; same options as run")
+    p.add_argument("--job", required=True)
+    add_run_args(p)
+    add_worker_args(p)
+    add_backend_args(p)
+    p.set_defaults(func=lambda a: cmd_run(a, resume=True))
+
+    p = sub.add_parser("status", help="progress, wasted work and cost")
+    p.add_argument("--job", required=True)
+    p.add_argument("--price-per-gpu-hour", type=float, default=2.0)
+    p.add_argument("--html", help="also write an HTML dashboard to this file")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("results", help="export results as JSONL in request order")
+    p.add_argument("--job", required=True)
+    p.add_argument("--out", help="default <job>/results.jsonl")
+    p.add_argument("--partial", action="store_true", help="export even if the job is unfinished")
+    p.set_defaults(func=cmd_results)
+
+    p = sub.add_parser("worker", help="run one worker process (the coordinator starts these)")
+    p.add_argument("--job", required=True)
+    p.add_argument("--worker-id")
+    p.add_argument("--quiet", action="store_true")
+    add_worker_args(p)
+    add_backend_args(p)
+    p.set_defaults(func=cmd_worker)
+
+    p = sub.add_parser("gen", help="write a synthetic request file")
+    p.add_argument("--count", type=int, default=1000)
+    p.add_argument("--out", required=True)
+    p.add_argument("--min-tokens", type=int, default=16)
+    p.add_argument("--max-tokens", type=int, default=64)
+    p.add_argument("--seed", type=int, default=0)
+    p.set_defaults(func=cmd_gen)
+
     return parser
 
 
@@ -22,7 +323,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 2
-    return 0
+    try:
+        return int(args.func(args))
+    except JobError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

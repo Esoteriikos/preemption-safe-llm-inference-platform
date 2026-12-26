@@ -69,11 +69,11 @@ def test_expired_but_unclaimed_lease_can_still_complete(store):
 
 def test_renew_only_touches_own_current_leases(store):
     (a_lease,) = store.lease("a", 1, lease_s=10, now=100.0)
-    assert store.renew("a", [a_lease], lease_s=10, now=105.0) == 1
+    assert store.renew("a", [a_lease], lease_s=10, now=105.0) == {"r0"}
     assert store.counts(now=114.0).expired == 0  # extended to 115
     (b_lease,) = store.lease("b", 1, lease_s=10, now=116.0)
-    assert store.renew("a", [a_lease], lease_s=10, now=117.0) == 0
-    assert store.renew("b", [b_lease], lease_s=10, now=117.0) == 1
+    assert store.renew("a", [a_lease], lease_s=10, now=117.0) == set()
+    assert store.renew("b", [b_lease], lease_s=10, now=117.0) == {"r0"}
 
 
 def test_release_returns_to_pending_and_blocks_late_complete(store):

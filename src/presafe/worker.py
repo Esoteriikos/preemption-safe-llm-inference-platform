@@ -94,9 +94,17 @@ class Worker:
                     leases = list(self._current)
                 try:
                     if leases:
-                        n = store.renew(self.worker_id, leases, self.lease_s)
-                        if n != len(leases):
-                            self.log(f"lost {len(leases) - n} lease(s) while renewing")
+                        renewed = store.renew(self.worker_id, leases, self.lease_s)
+                        with self._lock:
+                            # only leases still in flight count as lost; the main thread
+                            # may have completed some between the snapshot and the renewal
+                            lost = [
+                                lease.request.id
+                                for lease in self._current
+                                if lease in leases and lease.request.id not in renewed
+                            ]
+                        if lost:
+                            self.log(f"lost {len(lost)} lease(s) while renewing: {lost}")
                     if store.heartbeat(self.worker_id):
                         self.request_stop("coordinator")
                 except Exception as exc:  # keep renewing; a transient lock is not fatal
