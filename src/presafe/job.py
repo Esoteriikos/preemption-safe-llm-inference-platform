@@ -32,6 +32,8 @@ RESULTS_FILE = "results.jsonl"
 
 RESERVED_KEYS = {"id", "prompt", "max_tokens"}
 
+DEFAULT_GROUP_BY = "prefix:64"
+
 
 class JobError(Exception):
     """Bad input file or job directory."""
@@ -82,6 +84,31 @@ class Result:
 
     def to_line(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
+
+
+def group_key(request: Request, group_by: str = DEFAULT_GROUP_BY) -> str:
+    """The key that decides which requests are leased together on one worker.
+
+    ``prefix:N``: the first N characters of the prompt, so requests that share
+    a system prompt or few-shot header land on the same worker and hit its
+    prefix cache. ``field:NAME``: the request's ``NAME`` parameter, for callers
+    that know the grouping. ``none``: every request is its own group, which is
+    plain file order.
+    """
+    kind, _, arg = group_by.partition(":")
+    if kind == "none":
+        return ""
+    if kind == "prefix":
+        n = int(arg or 64)
+        if n < 1:
+            raise JobError("prefix length must be positive")
+        return request.prompt[:n]
+    if kind == "field":
+        if not arg:
+            raise JobError("group-by field needs a name: field:NAME")
+        value = request.params.get(arg)
+        return "" if value is None else str(value)
+    raise JobError(f"unknown group-by {group_by!r}; use prefix:N, field:NAME or none")
 
 
 def read_requests(path: Path) -> list[Request]:
@@ -160,7 +187,9 @@ class JobDir:
         tmp.replace(self.job_file)
 
 
-def new_meta(name: str, source: Path, requests: list[Request]) -> dict[str, Any]:
+def new_meta(
+    name: str, source: Path, requests: list[Request], group_by: str = DEFAULT_GROUP_BY
+) -> dict[str, Any]:
     total_tokens = sum(r.max_tokens for r in requests)
     return {
         "name": name,
@@ -168,5 +197,7 @@ def new_meta(name: str, source: Path, requests: list[Request]) -> dict[str, Any]
         "source": str(source),
         "request_count": len(requests),
         "max_tokens_total": total_tokens,
-        "format": 1,
+        "group_by": group_by,
+        "groups": len({group_key(r, group_by) for r in requests}),
+        "format": 2,
     }

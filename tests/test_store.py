@@ -149,3 +149,58 @@ def test_runs_and_finished_meta(store):
         stats["count"] == 10 and stats["tokens"] == 30 and stats["compute_s"] == pytest.approx(5.0)
     )
     assert store.done_since(112.0) == 10
+
+
+def grouped_store(tmp_path, groups=3, per_group=4):
+    s = Store(tmp_path / "g.sqlite")
+    reqs = []
+    for i in range(groups * per_group):
+        g = i % groups
+        reqs.append(Request(id=f"g{g}-{i}", prompt=f"PREFIX-{g} body {i}", max_tokens=4))
+    s.load_requests(reqs, group_by="prefix:8")
+    return s
+
+
+def test_lease_prefers_the_workers_group_then_the_largest(tmp_path):
+    with grouped_store(tmp_path) as s:
+        assert s.group_counts() == {"PREFIX-0": 4, "PREFIX-1": 4, "PREFIX-2": 4}
+        first = s.lease("a", 2, lease_s=10, now=1.0)
+        assert [lo.group for lo in first] == ["PREFIX-0", "PREFIX-0"]  # largest, ties by seq
+        # a different worker is steered to the group with the most work left, not group 0
+        other = s.lease("b", 2, lease_s=10, now=1.0)
+        assert {lo.group for lo in other} == {"PREFIX-1"}
+        # worker a asks for more than its group has left: its group first, then the largest other
+        more = s.lease("a", 4, lease_s=10, now=1.0, prefer_group="PREFIX-0")
+        assert [lo.group for lo in more] == ["PREFIX-0", "PREFIX-0", "PREFIX-2", "PREFIX-2"]
+        assert s.counts(now=1.0).pending == 4 and s.counts(now=1.0).leased == 8
+
+
+def test_lease_without_groups_is_file_order(tmp_path):
+    with Store(tmp_path / "n.sqlite") as s:
+        s.load_requests(
+            [Request(id=f"r{i}", prompt=f"p{i}", max_tokens=1) for i in range(6)], "none"
+        )
+        assert [lo.request.id for lo in s.lease("a", 3, 10, now=1.0)] == ["r0", "r1", "r2"]
+        assert [lo.request.id for lo in s.lease("b", 3, 10, now=1.0, prefer_group="")] == [
+            "r3",
+            "r4",
+            "r5",
+        ]
+
+
+def test_old_state_file_gains_the_group_column(tmp_path):
+    path = tmp_path / "old.sqlite"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "CREATE TABLE requests (id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE,"
+        " prompt TEXT NOT NULL, max_tokens INTEGER NOT NULL, params TEXT NOT NULL DEFAULT '{}',"
+        " state TEXT NOT NULL DEFAULT 'pending', lease_owner TEXT,"
+        " lease_gen INTEGER NOT NULL DEFAULT 0, lease_expires REAL, lease_started REAL,"
+        " attempts INTEGER NOT NULL DEFAULT 0, done_at REAL);"
+        "INSERT INTO requests (id, seq, prompt, max_tokens) VALUES ('x', 0, 'p', 1);"
+    )
+    conn.commit()
+    conn.close()
+    with Store(path) as s:
+        (lease,) = s.lease("a", 1, 10, now=1.0)
+        assert lease.request.id == "x" and lease.group == ""
