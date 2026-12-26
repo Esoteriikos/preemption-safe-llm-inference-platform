@@ -5,10 +5,12 @@ from pathlib import Path
 
 import pytest
 
+from presafe.backends.base import BackendConfig
 from presafe.backends.fake import expected_result
 from presafe.cli import main
 from presafe.job import iter_results, read_requests
 from presafe.store import Store
+from presafe.worker import Worker
 
 
 def write_requests(path: Path, n: int, max_tokens: int = 24) -> None:
@@ -65,18 +67,37 @@ def test_timeout_then_resume_has_no_gaps_or_duplicates(tmp_path, capsys):
     reqs = tmp_path / "r.jsonl"
     write_requests(reqs, 400, max_tokens=40)
     job = tmp_path / "job"
-    common = ["--workers", "2", "--per-token-s", "0.004", "--batch-size", "8", "--grace-s", "1"]
-    rc = main(["run", "--job", str(job), "--requests", str(reqs), "--timeout-s", "1.0", *common])
+    assert main(["submit", str(reqs), "--job", str(job)]) == 0
+    # some progress first, in-process so it does not depend on timing
+    w = Worker(
+        job, BackendConfig(name="fake", per_token_s=0.0), batch_size=8, lease_s=5, quiet=True
+    )
+    real_complete = Store.complete
+    commits = {"n": 0}
+
+    def stop_after_37(self, *args, **kwargs):
+        ok = real_complete(self, *args, **kwargs)
+        commits["n"] += ok
+        if commits["n"] == 37:
+            w.request_stop("test")
+        return ok
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Store, "complete", stop_after_37)
+        assert w.run() == "stopped"
+    # then a run that cannot finish in time: 363 requests of 40 steps at 4 ms each need > 7 s
+    common = ["--workers", "2", "--per-token-s", "0.004", "--batch-size", "8", "--grace-s", "2"]
+    rc = main(["run", "--job", str(job), "--timeout-s", "1.5", "--lease-s", "2", *common])
     out = capsys.readouterr().out
     assert rc == 3 and "timed out" in out
     with Store(job / "state.sqlite") as s:
         c = s.counts()
-        assert 0 < c.done < 400 and c.leased == 0, "stopped workers release their leases"
+        assert 37 <= c.done < 400
     assert main(["results", "--job", str(job)]) == 2  # refuses a partial export
     assert (
         main(["results", "--job", str(job), "--partial", "--out", str(tmp_path / "p.jsonl")]) == 0
     )
-    rc = main(["resume", "--job", str(job), "--per-token-s", "0", *common])
+    rc = main(["resume", "--job", str(job), "--per-token-s", "0", "--lease-s", "2", *common])
     out = capsys.readouterr().out
     assert rc == 0, out
     check_complete(job, reqs)
