@@ -73,6 +73,30 @@ done
 
 Row: the final counts are the last entry of `plans` in the JSON, `finished` from `wall_s`, `deadline_met` from the last plan, `wasted_fraction`, `cost`, and the number of entries in `plans` whose `changed` is not empty. Set the prices to the provider's current spot and on-demand prices for the GPU used, and `chaos_mean_s` to the observed spot lifetime (or leave kills to the provider and drop it).
 
+## 6. Cold start from a model snapshot
+
+Fills: README, "Cold start from a model snapshot". One GPU; about 30 minutes, most of it the first serialization.
+
+```
+uv run presafe snapshot --model Qwen/Qwen2.5-7B-Instruct --out models/qwen7b-snap
+uv run python scripts/cold_start.py --model Qwen/Qwen2.5-7B-Instruct \
+    --snapshot models/qwen7b-snap --restarts 4 --out results/cold_start.json
+```
+
+The script runs a small job four times with a hard kill of the single worker after its first batch, once with the weights from the Hugging Face cache and once from the snapshot, and prints both rows: mean worker startup (process start to model loaded, from the `workers` table) and time to the first committed result.
+
+## 7. KV cache tiers
+
+Fills: README, "KV cache tiers across GPU, CPU memory and disk". One GPU, 20 GB of free host memory and 200 GB of local disk; LMCache installed (`uv pip install lmcache`). About 1 hour.
+
+```
+uv run python scripts/kv_tiers.py --model Qwen/Qwen2.5-7B-Instruct --requests 2000 \
+    --prefix-groups 16 --prefix-chars 2048 --kv-cpu-gb 20 --kv-disk models/kv --kv-disk-gb 200 \
+    --out results/kv_tiers.json
+```
+
+The script runs the prefix-grouped job three times with one hard kill of the worker in each, with no offloading, with the CPU tier, and with the CPU and disk tiers, and prints the rows. "Prefill s saved after restart" is the drop in the first batch's time after the kill against the GPU-only row.
+
 ## After the runs
 
-Update `PLAN.md` `## Status`: the level line and the list of open runs. Commit the three JSON files and the README rows in one `docs/` PR.
+Commit the JSON files under `results/`, the README rows and the matching section of `docs/writeup.md` in one `docs/` PR.

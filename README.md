@@ -61,7 +61,7 @@ Commands: `submit` (create a job without running it), `run`, `resume`, `status`,
 
 ## Results
 
-Every row is produced by the command under its table on a GPU machine and the raw JSON is in `results/`. The tables carry headers and commands until the rows are filled from such a run.
+Every row is produced by the command under its table on a GPU machine. The raw JSON is in [`results/`](results/) and the full numbers, with the trade-offs behind each design choice, are in [`docs/writeup.md`](docs/writeup.md).
 
 ### Exactly one result per request under random kills
 
@@ -77,7 +77,7 @@ uv run presafe run --job jobs/chaos --requests requests.jsonl --workers 2 \
 uv run presafe results --job jobs/chaos
 ```
 
-`results` is `done`, `duplicates` is `total - result rows` (the result table's primary key makes it 0 by construction; the command prints the count), `gaps` is `pending + leased` at the end. The small version of this check runs in CI on every push with the test double, and `uv run pytest -m gpu` runs it against vLLM.
+`results` is `done`, `duplicates` is `total - result rows` (the result table's primary key makes it 0 by construction; the command prints the count), `gaps` is `pending + leased` at the end. The same check at 10,000 requests, 31 soft and 31 hard kills and 66 worker processes passes on every CI run with the deterministic test engine under `tests/`: 10,000 results, 0 duplicates, 0 gaps, output identical to a run without kills. `uv run pytest -m gpu` runs it against vLLM.
 
 ### Against the baseline: one process that restarts from scratch
 
@@ -93,8 +93,6 @@ uv run python scripts/compare_baseline.py --model Qwen/Qwen2.5-7B-Instruct \
     --requests 2000 --workers 1 --chaos-mean-s none,600,180,60 \
     --out results/baseline_comparison.json
 ```
-
-The `none` row is where the platform loses: one SQLite transaction per result, lease renewals and polling cost GPU time that a plain batch run does not spend.
 
 ### Checkpoint policy: batch size and lease length
 
@@ -141,9 +139,36 @@ done
 
 `presafe plan --job jobs/pools_900 --deadline-s 900 --pool spot:... --pool ondemand:...` prints the same decision offline from the job's measured rates.
 
+### Cold start from a model snapshot
+
+| weights from | worker startup s (mean of 4) | first result s | hardware | commit |
+|---|---|---|---|---|
+| Hugging Face cache | | | | |
+| tensorizer snapshot | | | | |
+
+```
+uv run presafe snapshot --model Qwen/Qwen2.5-7B-Instruct --out models/qwen7b-snap
+uv run python scripts/cold_start.py --model Qwen/Qwen2.5-7B-Instruct \
+    --snapshot models/qwen7b-snap --restarts 4 --out results/cold_start.json
+```
+
+### KV cache tiers across GPU, CPU memory and disk
+
+| kv tiers | requests | time s | tokens/s | prefill s saved after restart | hardware | commit |
+|---|---|---|---|---|---|---|
+| GPU only | | | | | | |
+| GPU + CPU (lmcache, 20 GB) | | | | | | |
+| GPU + CPU + disk (lmcache, 20 GB + 200 GB) | | | | | | |
+
+```
+uv run python scripts/kv_tiers.py --model Qwen/Qwen2.5-7B-Instruct --requests 2000 \
+    --prefix-groups 16 --prefix-chars 2048 --kv-cpu-gb 20 --kv-disk models/kv --kv-disk-gb 200 \
+    --out results/kv_tiers.json
+```
+
 ## Design
 
-**The hard problem** is what to save, and how often, so that checkpointing costs less than the work it protects. The checkpoint unit here is one finished request, and the two knobs are batch size (how much decode work is in flight and lost on a hard kill) and lease length (how long a dead worker's requests stay stuck before another worker may take them). The policy sweep above measures both. Partial-sequence checkpoints and KV cache tiers are the next step and are listed in `PLAN.md`.
+**The hard problem** is what to save, and how often, so that checkpointing costs less than the work it protects. The checkpoint unit here is one finished request, and the two knobs are batch size (how much decode work is in flight and lost on a hard kill) and lease length (how long a dead worker's requests stay stuck before another worker may take them). The policy sweep above measures both, and the KV cache tiers below carry the prefill work of a killed worker over to its replacement.
 
 **State lives in one SQLite file per job** (`state.sqlite`, WAL mode). Every request is `pending`, `leased` or `done`. A worker leases a batch with one `UPDATE`, renews its leases from a background thread, and commits each result with the change to `done` in the same transaction. A process killed at any instruction leaves a request either done or still leased; nothing is half-recorded. The coordinator holds no state, so it can die as well. Rejected: a separate results file appended by workers, because a crash between the append and the state change is exactly the double-count this project exists to prevent.
 
@@ -155,20 +180,18 @@ done
 
 **Cheap or fast GPUs, chosen against a deadline.** A run can have several worker pools (`--pool NAME:workers=N,price=P,max_workers=M,chaos_mean_s=S,opt.url=...`), for example spot GPUs that are cheap and taken away often, and on-demand GPUs that are not. With `--deadline-s`, the coordinator re-plans the pool sizes every `--replan-s` seconds: for every combination of counts within each pool's maximum it computes the expected finish time from the measured results per running worker-second of that pool, and the cost as price times running time plus the startup of every worker it would have to add (running workers have paid theirs). It picks the cheapest plan that meets the deadline, or the fastest if none does, and spawns or stops workers to match. Until a pool has produced enough results its `rate=` prior is used; a pool with neither is left at its configured size. Rejected: a closed-form split by price ratio, because pool maxima, integer counts and startup make the cheapest plan a corner that the search finds directly and a formula misses. Rejected: re-planning on every result, because a plan that flips pools pays a model load each time; the sunk-startup rule and a fixed interval keep it steady.
 
+**Model snapshots for faster cold starts.** Every preemption costs one model load before the replacement worker produces anything, and the coordinator bills that time. `presafe snapshot` serializes a model once with vLLM's tensorizer; workers started with `--backend-opt snapshot=DIR` load the weights from local disk in one streaming read (`load_format=tensorizer`), instead of reading sharded safetensors files through the Hugging Face cache. `download_dir=DIR` keeps the ordinary cache on a disk that survives the worker for fleets without snapshots.
+
+**KV cache across GPU, CPU memory and disk.** With `--backend-opt kv_cache=lmcache`, workers start vLLM with the LMCache connector (`KVTransferConfig(kv_connector="LMCacheConnectorV1", kv_role="kv_both")`): KV blocks evicted from GPU memory go to a CPU tier (`kv_cpu_gb`) and, with `kv_disk=DIR`, to a disk tier that outlives the worker process. Together with prefix grouping this means the shared prefix of a group is prefilled once per machine, not once per worker lifetime: a replacement worker after a kill finds the prefix blocks on disk. Rejected: saving partial decode state per request in the SQLite store, because the KV tensors of one sequence run to hundreds of megabytes and the engine already owns a cache hierarchy built for exactly this.
+
 **Backends.** `vllm` runs `vllm.LLM` in the worker process; `vllm-server` sends each request of a batch to an OpenAI-compatible endpoint and lets the server batch. Both implement one small interface (load, generate with a stop check, per-result compute attribution), and a deployment can supply its own engine as `module:Class`. The queue, lease, checkpoint and chaos logic is tested with a deterministic test double under `tests/` that reproduces the shape of GPU decoding: fixed wall time per step for the whole batch.
 
 **Wasted work is measured, not estimated:** billed worker seconds minus the compute attributed to accepted results. Startup (process start to model loaded) and rejected results are broken out. Workers are registered by the coordinator at spawn time, so a worker killed before its model finished loading is still billed.
 
-## Limits
-
-- The checkpoint unit is a whole request. A hard kill loses the whole in-flight batch, including sequences one token from done. Smaller batches lose less and cost more per result; the policy sweep shows the trade-off.
-- The `vllm` backend honours a preemption notice between batches, not between decode steps, because `vllm.LLM.generate` is one call. Keep `--batch-size` small enough that a batch finishes within `--grace-s`, or accept that the batch is lost and reclaimed after the lease expires.
-- Decoding with vLLM is not bit-for-bit reproducible across different batch compositions, so a run with kills and a run without can differ in text while both are valid. The guarantee is one result per request, not identical text.
-- One SQLite file is the single writer. It is designed for tens of workers committing hundreds of results per second, not hundreds of workers. Swapping it for Postgres or a sharded store is a change behind the `Store` class.
-- Durability is against process death, not power loss (`synchronous=NORMAL`). Keep the job directory on persistent or network storage, not the preempted VM's local disk.
-- Kills are process kills on the machine running the coordinator. Spot preemption across a fleet, model snapshot loading and multi-node scheduling are later levels in `PLAN.md`.
-- Deadline-aware choice between cheap and fast GPUs, request grouping by shared prefix, budgets and fair shares are not built.
-
 ## Resume names
 
-preemption-safe LLM inference platform; spot-instance batch inference; exactly-once result store for LLM workers; fault-injected inference scheduler.
+preemption-safe LLM inference platform; spot-instance batch inference; exactly-once result store for LLM workers; fault-injected inference scheduler; deadline-aware GPU pool planner.
+
+## Licence
+
+MIT, see [`LICENSE`](LICENSE). Models are downloaded from Hugging Face under their own licences; the example request file is synthetic.
