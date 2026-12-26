@@ -1,0 +1,506 @@
+"""Durable queue and checkpoint store: one SQLite file per job.
+
+Every request is in exactly one of three states:
+
+    pending  nobody is working on it
+    leased   a worker owns it until ``lease_expires``; the lease can be renewed
+    done     a result row exists
+
+The checkpoint unit is one request. ``complete()`` changes the state to
+``done`` and inserts the result row in the same transaction, so a crash at
+any instruction boundary leaves the request either fully done or still
+leased, never half-recorded.
+
+Idempotency rule (lease expiry race): the first commit wins. ``complete()``
+only succeeds if the caller still holds the current lease (same owner and
+same lease generation). A worker whose lease expired and was taken by
+another worker gets ``False`` back, drops its result, and the store records
+a ``late_result_discarded`` event so the wasted work is counted. Reasons:
+the first result may already have been exported; and with a deterministic
+backend the two results are equal anyway.
+
+Durability: WAL mode with ``synchronous=NORMAL``. A committed transaction
+survives the process being killed at any point. It can be lost on power
+failure or OS crash, which is outside this project's fault model (a
+preempted VM has its disk detached, not corrupted, and the state file is
+meant to live on network or persistent storage).
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .job import Request, Result
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS requests (
+    id            TEXT PRIMARY KEY,
+    seq           INTEGER NOT NULL UNIQUE,
+    prompt        TEXT NOT NULL,
+    max_tokens    INTEGER NOT NULL,
+    params        TEXT NOT NULL DEFAULT '{}',
+    state         TEXT NOT NULL DEFAULT 'pending'
+                  CHECK (state IN ('pending', 'leased', 'done')),
+    lease_owner   TEXT,
+    lease_gen     INTEGER NOT NULL DEFAULT 0,
+    lease_expires REAL,
+    lease_started REAL,
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    done_at       REAL
+);
+CREATE INDEX IF NOT EXISTS requests_state_seq ON requests (state, seq);
+CREATE INDEX IF NOT EXISTS requests_owner ON requests (lease_owner);
+
+CREATE TABLE IF NOT EXISTS results (
+    id            TEXT PRIMARY KEY REFERENCES requests (id),
+    text          TEXT NOT NULL,
+    tokens        INTEGER NOT NULL,
+    finish_reason TEXT NOT NULL,
+    worker_id     TEXT NOT NULL,
+    attempt       INTEGER NOT NULL,
+    compute_s     REAL NOT NULL,
+    finished_at   REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workers (
+    worker_id      TEXT PRIMARY KEY,
+    pid            INTEGER,
+    backend        TEXT,
+    started_at     REAL NOT NULL,
+    ready_at       REAL,
+    last_seen      REAL,
+    exited_at      REAL,
+    exit_reason    TEXT,
+    stop_requested INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS events (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts         REAL NOT NULL,
+    kind       TEXT NOT NULL,
+    worker_id  TEXT,
+    request_id TEXT,
+    detail     TEXT
+);
+CREATE INDEX IF NOT EXISTS events_kind ON events (kind);
+
+CREATE TABLE IF NOT EXISTS runs (
+    run_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at  REAL NOT NULL,
+    finished_at REAL,
+    params      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class Lease:
+    """A request owned by a worker. ``gen`` changes every time the request is leased."""
+
+    request: Request
+    seq: int
+    gen: int
+    attempt: int
+    expires: float
+
+
+@dataclass(frozen=True, slots=True)
+class Counts:
+    pending: int
+    leased: int
+    done: int
+    expired: int  # leased rows whose lease has already expired (a subset of ``leased``)
+
+    @property
+    def total(self) -> int:
+        return self.pending + self.leased + self.done
+
+    @property
+    def finished(self) -> bool:
+        return self.total > 0 and self.done == self.total
+
+
+class Store:
+    """One connection to a job's state file. Not thread-safe: one Store per thread."""
+
+    def __init__(self, path: Path | str, *, timeout: float = 60.0) -> None:
+        self.path = Path(path)
+        self._conn = sqlite3.connect(self.path, timeout=timeout, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA synchronous=NORMAL")
+        self._conn.execute("PRAGMA foreign_keys=ON")
+        self._conn.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
+        self._conn.executescript(SCHEMA)
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> Store:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        """BEGIN IMMEDIATE takes the write lock up front so two workers never interleave."""
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield self._conn
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        else:
+            self._conn.execute("COMMIT")
+
+    # ---- requests -----------------------------------------------------------------
+
+    def load_requests(self, requests: list[Request]) -> int:
+        """Insert requests in file order. A second call with the same ids is a no-op."""
+        with self._tx() as c:
+            c.executemany(
+                "INSERT OR IGNORE INTO requests (id, seq, prompt, max_tokens, params)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (
+                    (r.id, seq, r.prompt, r.max_tokens, json.dumps(r.params, sort_keys=True))
+                    for seq, r in enumerate(requests)
+                ),
+            )
+            return c.execute("SELECT COUNT(*) FROM requests").fetchone()[0]
+
+    def counts(self, now: float | None = None) -> Counts:
+        now = time.time() if now is None else now
+        row = self._conn.execute(
+            "SELECT"
+            " SUM(state = 'pending'), SUM(state = 'leased'), SUM(state = 'done'),"
+            " SUM(state = 'leased' AND lease_expires < ?)"
+            " FROM requests",
+            (now,),
+        ).fetchone()
+        return Counts(*(int(v or 0) for v in row))
+
+    def lease(
+        self, worker_id: str, n: int, lease_s: float, now: float | None = None
+    ) -> list[Lease]:
+        """Take up to ``n`` requests that are pending or whose lease has expired.
+
+        Reclaiming an expired lease bumps ``lease_gen`` so the previous owner's
+        late ``complete()`` is rejected, and records a ``lease_reclaimed`` event.
+        """
+        now = time.time() if now is None else now
+        if n < 1:
+            return []
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT id, state, lease_owner FROM requests"
+                " WHERE state = 'pending' OR (state = 'leased' AND lease_expires < ?)"
+                " ORDER BY seq LIMIT ?",
+                (now, n),
+            ).fetchall()
+            if not rows:
+                return []
+            ids = [r["id"] for r in rows]
+            marks = ",".join("?" * len(ids))
+            c.execute(
+                f"UPDATE requests SET state = 'leased', lease_owner = ?,"
+                f" lease_gen = lease_gen + 1, lease_expires = ?, lease_started = ?,"
+                f" attempts = attempts + 1 WHERE id IN ({marks})",
+                (worker_id, now + lease_s, now, *ids),
+            )
+            c.executemany(
+                "INSERT INTO events (ts, kind, worker_id, request_id, detail)"
+                " VALUES (?, 'lease_reclaimed', ?, ?, ?)",
+                (
+                    (now, worker_id, r["id"], r["lease_owner"])
+                    for r in rows
+                    if r["state"] == "leased"
+                ),
+            )
+            full = c.execute(
+                f"SELECT id, seq, prompt, max_tokens, params, lease_gen, attempts, lease_expires"
+                f" FROM requests WHERE id IN ({marks}) ORDER BY seq",
+                ids,
+            ).fetchall()
+        return [
+            Lease(
+                request=Request(
+                    id=r["id"],
+                    prompt=r["prompt"],
+                    max_tokens=r["max_tokens"],
+                    params=json.loads(r["params"]),
+                ),
+                seq=r["seq"],
+                gen=r["lease_gen"],
+                attempt=r["attempts"],
+                expires=r["lease_expires"],
+            )
+            for r in full
+        ]
+
+    def renew(
+        self, worker_id: str, leases: list[Lease], lease_s: float, now: float | None = None
+    ) -> int:
+        """Extend the leases this worker still owns. Returns how many were extended."""
+        now = time.time() if now is None else now
+        if not leases:
+            return 0
+        with self._tx() as c:
+            total = 0
+            for lease in leases:
+                cur = c.execute(
+                    "UPDATE requests SET lease_expires = ? WHERE id = ? AND state = 'leased'"
+                    " AND lease_owner = ? AND lease_gen = ?",
+                    (now + lease_s, lease.request.id, worker_id, lease.gen),
+                )
+                total += cur.rowcount
+            return total
+
+    def complete(
+        self, worker_id: str, lease: Lease, result: Result, now: float | None = None
+    ) -> bool:
+        """Record a result and mark the request done, atomically.
+
+        Returns False (and records ``late_result_discarded``) when the caller no
+        longer holds the lease: it expired and another worker took it, or the
+        request was already completed.
+        """
+        now = time.time() if now is None else now
+        with self._tx() as c:
+            cur = c.execute(
+                "UPDATE requests SET state = 'done', lease_owner = NULL, lease_expires = NULL,"
+                " done_at = ? WHERE id = ? AND state = 'leased' AND lease_owner = ?"
+                " AND lease_gen = ?",
+                (now, lease.request.id, worker_id, lease.gen),
+            )
+            if cur.rowcount != 1:
+                c.execute(
+                    "INSERT INTO events (ts, kind, worker_id, request_id, detail)"
+                    " VALUES (?, 'late_result_discarded', ?, ?, ?)",
+                    (now, worker_id, lease.request.id, json.dumps({"compute_s": result.compute_s})),
+                )
+                return False
+            self._insert_result(c, lease, result, worker_id, now)
+            return True
+
+    @staticmethod
+    def _insert_result(
+        c: sqlite3.Connection, lease: Lease, result: Result, worker_id: str, now: float
+    ) -> None:
+        c.execute(
+            "INSERT INTO results (id, text, tokens, finish_reason, worker_id, attempt,"
+            " compute_s, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                lease.request.id,
+                result.text,
+                result.tokens,
+                result.finish_reason,
+                worker_id,
+                lease.attempt,
+                result.compute_s,
+                now,
+            ),
+        )
+
+    def release(self, worker_id: str, leases: list[Lease], now: float | None = None) -> int:
+        """Give unfinished leases back immediately (clean shutdown). Returns how many."""
+        now = time.time() if now is None else now
+        if not leases:
+            return 0
+        with self._tx() as c:
+            total = 0
+            for lease in leases:
+                cur = c.execute(
+                    "UPDATE requests SET state = 'pending', lease_owner = NULL,"
+                    " lease_expires = NULL WHERE id = ? AND state = 'leased'"
+                    " AND lease_owner = ? AND lease_gen = ?",
+                    (lease.request.id, worker_id, lease.gen),
+                )
+                if cur.rowcount:
+                    total += 1
+                    c.execute(
+                        "INSERT INTO events (ts, kind, worker_id, request_id)"
+                        " VALUES (?, 'lease_released', ?, ?)",
+                        (now, worker_id, lease.request.id),
+                    )
+            return total
+
+    def results(self) -> Iterator[Result]:
+        """Accepted results in request file order."""
+        cur = self._conn.execute(
+            "SELECT r.id, r.text, r.tokens, r.finish_reason, r.worker_id, r.attempt, r.compute_s"
+            " FROM results r JOIN requests q ON q.id = r.id ORDER BY q.seq"
+        )
+        for row in cur:
+            yield Result(
+                id=row["id"],
+                text=row["text"],
+                tokens=row["tokens"],
+                finish_reason=row["finish_reason"],
+                worker_id=row["worker_id"],
+                attempt=row["attempt"],
+                compute_s=row["compute_s"],
+            )
+
+    def result_count(self) -> int:
+        return self._conn.execute("SELECT COUNT(*) FROM results").fetchone()[0]
+
+    # ---- workers ------------------------------------------------------------------
+
+    def worker_started(
+        self, worker_id: str, pid: int, backend: str, now: float | None = None
+    ) -> None:
+        now = time.time() if now is None else now
+        with self._tx() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO workers (worker_id, pid, backend, started_at, last_seen)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (worker_id, pid, backend, now, now),
+            )
+
+    def worker_ready(self, worker_id: str, now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        with self._tx() as c:
+            c.execute(
+                "UPDATE workers SET ready_at = ?, last_seen = ? WHERE worker_id = ?",
+                (now, now, worker_id),
+            )
+
+    def heartbeat(self, worker_id: str, now: float | None = None) -> bool:
+        """Update last_seen; returns True if a stop has been requested for this worker."""
+        now = time.time() if now is None else now
+        with self._tx() as c:
+            c.execute("UPDATE workers SET last_seen = ? WHERE worker_id = ?", (now, worker_id))
+            row = c.execute(
+                "SELECT stop_requested FROM workers WHERE worker_id = ?", (worker_id,)
+            ).fetchone()
+        return bool(row and row[0])
+
+    def request_stop(self, worker_id: str) -> None:
+        with self._tx() as c:
+            c.execute("UPDATE workers SET stop_requested = 1 WHERE worker_id = ?", (worker_id,))
+
+    def worker_exited(self, worker_id: str, reason: str, now: float | None = None) -> None:
+        """Record the exit. The first writer wins; a coordinator and the worker may both call it."""
+        now = time.time() if now is None else now
+        with self._tx() as c:
+            c.execute(
+                "UPDATE workers SET exited_at = COALESCE(exited_at, ?),"
+                " exit_reason = COALESCE(exit_reason, ?) WHERE worker_id = ?",
+                (now, reason, worker_id),
+            )
+
+    def workers(self) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._conn.execute("SELECT * FROM workers ORDER BY started_at")]
+
+    # ---- events, runs, meta -------------------------------------------------------
+
+    def add_event(
+        self,
+        kind: str,
+        worker_id: str | None = None,
+        request_id: str | None = None,
+        detail: Any = None,
+        now: float | None = None,
+    ) -> None:
+        now = time.time() if now is None else now
+        with self._tx() as c:
+            c.execute(
+                "INSERT INTO events (ts, kind, worker_id, request_id, detail)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (now, kind, worker_id, request_id, None if detail is None else json.dumps(detail)),
+            )
+
+    def event_counts(self) -> dict[str, int]:
+        return {
+            r["kind"]: r["n"]
+            for r in self._conn.execute("SELECT kind, COUNT(*) AS n FROM events GROUP BY kind")
+        }
+
+    def events(self, kind: str | None = None) -> list[dict[str, Any]]:
+        if kind is None:
+            cur = self._conn.execute("SELECT * FROM events ORDER BY seq")
+        else:
+            cur = self._conn.execute("SELECT * FROM events WHERE kind = ? ORDER BY seq", (kind,))
+        return [dict(r) for r in cur]
+
+    def start_run(self, params: dict[str, Any], now: float | None = None) -> int:
+        now = time.time() if now is None else now
+        with self._tx() as c:
+            cur = c.execute(
+                "INSERT INTO runs (started_at, params) VALUES (?, ?)",
+                (now, json.dumps(params, sort_keys=True, default=str)),
+            )
+            if self.get_meta("first_run_at") is None:
+                c.execute(
+                    "INSERT INTO meta (key, value) VALUES ('first_run_at', ?)", (json.dumps(now),)
+                )
+            return int(cur.lastrowid or 0)
+
+    def finish_run(self, run_id: int, now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        with self._tx() as c:
+            c.execute("UPDATE runs SET finished_at = ? WHERE run_id = ?", (now, run_id))
+            if self.counts(now).finished and self.get_meta("finished_at") is None:
+                c.execute(
+                    "INSERT INTO meta (key, value) VALUES ('finished_at', ?)", (json.dumps(now),)
+                )
+
+    def runs(self) -> list[dict[str, Any]]:
+        out = []
+        for r in self._conn.execute("SELECT * FROM runs ORDER BY run_id"):
+            d = dict(r)
+            d["params"] = json.loads(d["params"])
+            out.append(d)
+        return out
+
+    def get_meta(self, key: str) -> Any:
+        row = self._conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return None if row is None else json.loads(row[0])
+
+    def set_meta(self, key: str, value: Any) -> None:
+        with self._tx() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, json.dumps(value))
+            )
+
+    # ---- aggregate views used by status -------------------------------------------
+
+    def result_stats(self) -> dict[str, Any]:
+        row = self._conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(tokens), 0), COALESCE(SUM(compute_s), 0.0),"
+            " MIN(finished_at), MAX(finished_at), COALESCE(SUM(attempt > 1), 0) FROM results"
+        ).fetchone()
+        return {
+            "count": row[0],
+            "tokens": row[1],
+            "compute_s": row[2],
+            "first_at": row[3],
+            "last_at": row[4],
+            "retried": row[5],
+        }
+
+    def done_since(self, since: float) -> int:
+        return self._conn.execute(
+            "SELECT COUNT(*) FROM results WHERE finished_at >= ?", (since,)
+        ).fetchone()[0]
+
+    def discarded_compute_s(self) -> float:
+        total = 0.0
+        for r in self._conn.execute(
+            "SELECT detail FROM events WHERE kind = 'late_result_discarded' AND detail IS NOT NULL"
+        ):
+            total += float(json.loads(r[0]).get("compute_s", 0.0))
+        return total
