@@ -47,6 +47,7 @@ class FleetConfig:
     quiet_workers: bool = True
     verbose: bool = False
     deadline_s: float | None = None  # recorded with the run; the status view reports against it
+    hold_s: float = 30.0  # a worker handed to a job stays with it at least this long
 
 
 @dataclass(slots=True)
@@ -74,17 +75,10 @@ class JobShare:
         return d
 
 
-def share_targets(
-    capacity: int,
-    weights: dict[str, float],
-    demand: dict[str, int],
-    served: dict[str, float],
-) -> dict[str, int]:
-    """Whole workers per job: weighted water-filling, then largest-remainder rounding
-    that favours the job with the least worker time per unit of weight so far.
-
-    ``demand`` caps a job (workers it can use), ``served`` is worker seconds so far.
-    """
+def fair_shares(
+    capacity: int, weights: dict[int, float], demand: dict[int, int]
+) -> dict[int, float]:
+    """Weighted water-filling: each job's share of the fleet, capped at its demand."""
     targets = {k: 0.0 for k in weights}
     left = float(capacity)
     open_jobs = {k for k, d in demand.items() if d > 0 and weights[k] > 0}
@@ -104,14 +98,92 @@ def share_targets(
             left -= demand[k] - targets[k]
             targets[k] = float(demand[k])
         open_jobs -= capped
-    out = {k: int(v) for k, v in targets.items()}
-    remainder = int(round(sum(targets.values()))) - sum(out.values())
-    if remainder > 0:
-        # jobs with a fractional share, least served per weight first
-        candidates = [k for k in weights if targets[k] - out[k] > 1e-9 and out[k] < demand[k]]
-        candidates.sort(key=lambda k: (served.get(k, 0.0) / weights[k], -(targets[k] - out[k])))
-        for k in candidates[:remainder]:
+    return targets
+
+
+def round_shares(
+    fair: dict[int, float],
+    spare: int,
+    weights: dict[int, float],
+    demand: dict[int, int],
+    served: dict[int, float],
+    floors: dict[int, int] | None = None,
+) -> dict[int, int]:
+    """Whole workers: each job's floor, then ``spare`` more to the jobs with a
+    fractional share, least worker time per unit of weight first."""
+    out = dict(floors) if floors is not None else {k: int(v) for k, v in fair.items()}
+    if spare > 0:
+        candidates = [k for k in fair if fair[k] - out[k] > 1e-9 and out[k] < demand.get(k, 0)]
+        candidates.sort(key=lambda k: (served.get(k, 0.0) / weights[k], -(fair[k] - out[k])))
+        for k in candidates[:spare]:
             out[k] += 1
+    return out
+
+
+def share_targets(
+    capacity: int,
+    weights: dict[str, float],
+    demand: dict[str, int],
+    served: dict[str, float],
+) -> dict[str, int]:
+    """Whole workers per job: weighted water-filling, then largest-remainder rounding
+    that favours the job with the least worker time per unit of weight so far.
+
+    ``demand`` caps a job (workers it can use), ``served`` is worker seconds so far.
+    """
+    fair = fair_shares(capacity, weights, demand)  # type: ignore[arg-type]
+    floors = {k: int(v) for k, v in fair.items()}
+    spare = int(round(sum(fair.values()))) - sum(floors.values())
+    return round_shares(fair, spare, weights, demand, served, floors)  # type: ignore[arg-type]
+
+
+def hold_targets(
+    wanted: dict[int, int],
+    current: dict[int, int],
+    raised_at: dict[int, float],
+    now: float,
+    hold_s: float,
+    capacity: int,
+    weights: dict[int, float],
+    demand: dict[int, int],
+    served: dict[int, float],
+) -> dict[int, int]:
+    """``wanted`` with one rule added: a job keeps a worker it was given less than
+    ``hold_s`` ago. Without it, whole-worker rounding passes a spare slot between
+    jobs every tick, and each hand-over costs a model load that produces nothing.
+    The other jobs keep the whole workers their weight entitles them to and share
+    whatever the held workers leave; repeated until no job with work left loses a
+    worker inside its hold."""
+    fair = fair_shares(capacity, weights, demand)
+    held: dict[int, int] = {}
+    out = dict(wanted)
+    for _ in range(len(wanted) + 1):
+        newly = {
+            i: current[i]
+            for i in out
+            if i not in held
+            and out[i] < current.get(i, 0)
+            and i in demand
+            and now - raised_at.get(i, float("-inf")) < hold_s
+        }
+        if not newly:
+            return out
+        held.update(newly)
+        rest = [i for i in weights if i not in held]
+        left = capacity - sum(held.values())
+        floors: dict[int, int] = {}
+        for i in sorted(rest, key=lambda i: -fair[i]):
+            floors[i] = min(int(fair[i]), max(0, left - sum(floors.values())))
+        spare = left - sum(floors.values())
+        sub = round_shares(
+            {i: fair[i] for i in rest},
+            spare,
+            {i: weights[i] for i in rest},
+            {i: demand[i] for i in rest if i in demand},
+            {i: served.get(i, 0.0) for i in rest},
+            floors,
+        )
+        out = {**{i: 0 for i in wanted}, **sub, **held}
     return out
 
 
@@ -120,6 +192,7 @@ class Fleet:
         if not jobs:
             raise JobError("a fleet needs at least one job")
         self.cfg = cfg
+        self.raised_at: dict[int, float] = {}
         self.jobs = [JobDir(p) for p in jobs]
         self.meta = [j.read_meta() for j in self.jobs]
         self.stores: list[Store] = []
@@ -185,7 +258,8 @@ class Fleet:
             )
         return out
 
-    def plan(self, shares: list[JobShare]) -> dict[int, int]:
+    def plan(self, shares: list[JobShare], now: float | None = None) -> dict[int, int]:
+        now = time.time() if now is None else now
         weights = {i: s.weight for i, s in enumerate(shares) if s.active}
         demand = {
             i: max(1, -(-(s.total - s.done) // self.cfg.batch_size))
@@ -193,8 +267,24 @@ class Fleet:
             if s.active
         }
         served = {i: s.worker_s for i, s in enumerate(shares) if s.active}
-        targets = share_targets(self.cfg.workers, weights, demand, served)
-        return {i: targets.get(i, 0) for i in range(len(shares))}
+        wanted = share_targets(self.cfg.workers, weights, demand, served)
+        wanted = {i: wanted.get(i, 0) for i in range(len(shares))}
+        current = {i: s.target for i, s in enumerate(shares)}
+        targets = hold_targets(
+            wanted,
+            current,
+            self.raised_at,
+            now,
+            self.cfg.hold_s,
+            self.cfg.workers,
+            weights,
+            demand,
+            served,
+        )
+        for i, t in targets.items():
+            if t > current.get(i, 0):
+                self.raised_at[i] = now
+        return targets
 
     def chaos_step(self, schedule: ChaosSchedule | None, now: float) -> None:
         if schedule is None or not schedule.due(now):
@@ -262,7 +352,7 @@ class Fleet:
                 if cfg.timeout_s is not None and now - t0 > cfg.timeout_s:
                     timed_out = True
                     break
-                targets = self.plan(shares)
+                targets = self.plan(shares, now)
                 for i, co in enumerate(self.coordinators):
                     if co.targets["default"] != targets[i]:
                         self.log(
