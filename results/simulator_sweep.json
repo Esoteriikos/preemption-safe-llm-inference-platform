@@ -1,0 +1,88 @@
+{
+ "config": {
+  "requests": 10000,
+  "tokens": 1280000,
+  "workers": 2,
+  "batch_size": 16,
+  "lease_s": 60.0,
+  "per_token_s": 0.03,
+  "prefill_s": 0.05,
+  "startup_s": 90.0,
+  "restart_delay_s": 0.0,
+  "grace_s": 5.0,
+  "price_per_gpu_hour": 2.0,
+  "commit_s": 0.0,
+  "chaos": {
+   "mean_interval_s": 600.0,
+   "hard_fraction": 0.5,
+   "seed": 0,
+   "max_kills": null
+  },
+  "hard_fraction": 0.5,
+  "seeds": 10
+ },
+ "machine": {
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+  "python": "3.13.14",
+  "commit": "df28b0c",
+  "gpu": null,
+  "vllm": null
+ },
+ "rows": [
+  {
+   "mean_interval_s": null,
+   "runs": 1,
+   "wall_s": 1542.4199999990276,
+   "wasted_fraction": 0.05988835363708303,
+   "cost": 1.713744444443364,
+   "kills": 0.0,
+   "finished": true,
+   "baseline_wall_s": 1542.3200000000068,
+   "baseline_wasted_fraction": 0.05844155844155818,
+   "baseline_cost": 1.7111111111111188,
+   "baseline_finished": 1
+  },
+  {
+   "mean_interval_s": 600.0,
+   "runs": 10,
+   "wall_s": 1654.462077814925,
+   "wasted_fraction": 0.12147196737476303,
+   "cost": 1.838091197572139,
+   "kills": 2.6,
+   "finished": true,
+   "baseline_wall_s": 6755.747397265217,
+   "baseline_wasted_fraction": 0.5404102067791284,
+   "baseline_cost": 4.791378190041492,
+   "baseline_finished": 9
+  },
+  {
+   "mean_interval_s": 180.0,
+   "runs": 10,
+   "wall_s": 2046.3086348415363,
+   "wasted_fraction": 0.2865049963208002,
+   "cost": 2.272909594268374,
+   "kills": 12.8,
+   "finished": true,
+   "baseline_wall_s": 13494.029498424508,
+   "baseline_wasted_fraction": 0.9286768301080567,
+   "baseline_cost": 12.212137032159031,
+   "baseline_finished": 1
+  },
+  {
+   "mean_interval_s": 60.0,
+   "runs": 10,
+   "wall_s": 3316.9864313845087,
+   "wasted_fraction": 0.557478123164576,
+   "cost": 3.6823293682050116,
+   "kills": 56.8,
+   "finished": true,
+   "baseline_wall_s": 14400.0,
+   "baseline_wasted_fraction": 1.0,
+   "baseline_cost": 15.999999999999996,
+   "baseline_finished": 0
+  }
+ ],
+ "sweep_s": 33.99557420000201,
+ "written_at": 1798288814.9841616
+}

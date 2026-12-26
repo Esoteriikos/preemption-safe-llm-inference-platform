@@ -2,7 +2,7 @@
 
 A batch LLM inference platform that finishes large request files on GPUs that can be taken away at any time. The question it answers: how cheaply can a million requests finish when GPUs keep disappearing?
 
-A job is a JSONL file of requests. Workers lease requests from a SQLite queue, run them through vLLM, and commit each result together with its state change in one transaction. A worker killed at any instant loses at most the batch it was decoding; every request ends with exactly one result; the coordinator can die too and `resume` continues from the last commit. A built-in chaos mode kills workers on a schedule so recovery is exercised on every run, and the status view reports billed, useful and wasted GPU time and the cost.
+A job is a JSONL file of requests. Workers lease requests from a SQLite queue, run them through vLLM, and commit each result together with its state change in one transaction. Every result a worker committed stays committed, a kill at any instant costs at most the batch being decoded, every request ends with exactly one result, and the coordinator can die too: `resume` continues from the last commit. A built-in chaos mode kills workers on a schedule so recovery is exercised on every run, and the status view reports billed, useful and wasted GPU time and the cost.
 
 ## Quickstart
 
@@ -166,6 +166,23 @@ uv run python scripts/kv_tiers.py --model Qwen/Qwen2.5-7B-Instruct --requests 20
     --out results/kv_tiers.json
 ```
 
+### Predicted cost against the interruption rate
+
+From the interruption simulator, `presafe simulate`, which models the platform as the worker and coordinator implement it and the plain batch run that restarts from scratch, under the same kill schedule. Workload: 10,000 requests of 128 tokens, 2 workers, batch 16, a 30 ms decode step, 50 ms prefill per request, 90 s model load, 60 s leases, half the kills hard, 10 seeds per row, $2 per GPU hour, 4 hour timeout. Raw numbers: [`results/simulator_sweep.json`](results/simulator_sweep.json).
+
+| mean s between kills | platform time s | baseline time s | platform wasted % | baseline wasted % | platform cost $ | baseline cost $ | kills |
+|---|---|---|---|---|---|---|---|
+| none | 1542 | 1542 | 6.0 | 5.8 | 1.71 | 1.71 | 0.0 |
+| 600 | 1654 | finished in 9 of 10 runs | 12.1 | 54.0 | 1.84 | 4.79 | 2.6 |
+| 180 | 2046 | finished in 1 of 10 runs | 28.7 | 92.9 | 2.27 | 12.21 | 12.8 |
+| 60 | 3317 | finished in 0 of 10 runs | 55.7 | 100.0 | 3.68 | 16.00 | 56.8 |
+
+```
+uv run python scripts/simulate_sweep.py --out results/simulator_sweep.json
+```
+
+The simulator is checked against runs of the real worker processes in `tests/test_simulate.py`. `presafe trace --job DIR --out kills.csv` writes the kills a real run saw, and `--chaos-trace kills.csv` replays them in a run or a prediction, so a job can be rehearsed on the exact preemptions a provider delivered.
+
 ## Design
 
 **The hard problem** is what to save, and how often, so that checkpointing costs less than the work it protects. The checkpoint unit here is one finished request, and the two knobs are batch size (how much decode work is in flight and lost on a hard kill) and lease length (how long a dead worker's requests stay stuck before another worker may take them). The policy sweep above measures both, and the KV cache tiers below carry the prefill work of a killed worker over to its replacement.
@@ -183,6 +200,8 @@ uv run python scripts/kv_tiers.py --model Qwen/Qwen2.5-7B-Instruct --requests 20
 **Model snapshots for faster cold starts.** Every preemption costs one model load before the replacement worker produces anything, and the coordinator bills that time. `presafe snapshot` serializes a model once with vLLM's tensorizer; workers started with `--backend-opt snapshot=DIR` load the weights from local disk in one streaming read (`load_format=tensorizer`), instead of reading sharded safetensors files through the Hugging Face cache. `download_dir=DIR` keeps the ordinary cache on a disk that survives the worker for fleets without snapshots.
 
 **KV cache across GPU, CPU memory and disk.** With `--backend-opt kv_cache=lmcache`, workers start vLLM with the LMCache connector (`KVTransferConfig(kv_connector="LMCacheConnectorV1", kv_role="kv_both")`): KV blocks evicted from GPU memory go to a CPU tier (`kv_cpu_gb`) and, with `kv_disk=DIR`, to a disk tier that outlives the worker process. Together with prefix grouping this means the shared prefix of a group is prefilled once per machine, not once per worker lifetime: a replacement worker after a kill finds the prefix blocks on disk. Rejected: saving partial decode state per request in the SQLite store, because the KV tensors of one sequence run to hundreds of megabytes and the engine already owns a cache hierarchy built for exactly this.
+
+**Interruptions are replayable and predictable.** Kills come from a seeded Poisson schedule, or from a trace (`t_s,kind,pool` CSV) recorded from a real run with `presafe trace` or taken from a provider's preemption log. The same schedule drives `presafe simulate`, a discrete-event model of workers, batches, leases, renewals, kills, expiries and restarts with the real coordinator's kill generator, which predicts finish time, wasted GPU time and cost for the platform and for the restart-from-scratch baseline before a GPU hour is spent. Rejected: a closed-form expected-waste formula, because lease expiry, grace periods and replacement startup interact with where in a batch a kill lands; the event model gets those for free and is checked against real runs.
 
 **Backends.** `vllm` runs `vllm.LLM` in the worker process; `vllm-server` sends each request of a batch to an OpenAI-compatible endpoint and lets the server batch. Both implement one small interface (load, generate with a stop check, per-result compute attribution), and a deployment can supply its own engine as `module:Class`. The queue, lease, checkpoint and chaos logic is tested with a deterministic test double under `tests/` that reproduces the shape of GPU decoding: fixed wall time per step for the whole batch.
 

@@ -22,6 +22,8 @@ uv run presafe results --job jobs/chaos
 
 Row: `done`, `results`, `total - result rows`, `pending + leased`, `kills_soft / kills_hard`, `workers_total`, `wasted_s` from the JSON; the GPU from `nvidia-smi`; the commit from `git rev-parse --short HEAD`. Two workers on one GPU need `--backend-opt gpu_memory_utilization=0.45` each, or run with `--workers 1`.
 
+After this run, `uv run presafe trace --job jobs/chaos --out results/chaos_10k_kills.csv` records the kills it saw; `--chaos-trace results/chaos_10k_kills.csv` replays them in later runs and in `presafe simulate`, and the measured `startup_s` and tokens per second from `presafe status --json` calibrate the simulator (`--startup-s`, `--per-token-s`) for the README's predicted-cost table on this model and GPU.
+
 ## 2. Platform against the baseline
 
 Fills: README, "Against the baseline: one process that restarts from scratch". About 2 hours; the `60` row's baseline may hit the 1 hour timeout, which is itself the result.

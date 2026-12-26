@@ -37,6 +37,8 @@ Every number below comes from a run of the command named in the README under the
 
 The output of the chaos run is identical to a run without kills. Prefix grouping with the test engine cut prefill compute by more than three times against file order and the number of group switches from 167 to 15 (`tests/test_grouping.py`). The two-pool planner test puts the whole job on the cheap pool under a loose deadline and adds the fast pool under a tight one (`tests/test_pools.py`).
 
+**Interruption simulator (this machine, no GPU involved; `scripts/simulate_sweep.py`, `results/simulator_sweep.json`):** for 10,000 requests of 128 tokens on 2 workers with a 30 ms decode step, 50 ms prefill, 90 s model load, 60 s leases and half the kills hard, the platform finishes in 1,542 s without kills and in 1,654 / 2,046 / 3,317 s at a mean of 600 / 180 / 60 s between kills, wasting 6 / 12 / 29 / 56 % of billed GPU time. The plain batch run that restarts from scratch finishes 9 of 10 runs at 600 s between kills, 1 of 10 at 180 s and none at 60 s within a 4 hour timeout, so its cost there is the timeout. The simulator agrees with runs of the real worker processes on kill counts, worker counts and lease bookkeeping, and predicts wall time within the tolerance `tests/test_simulate.py` states; it does not model the SQLite commit per result or interpreter startup unless `--commit-s` and `--startup-s` are set from a measured run.
+
 **On a GPU:** the rows of the README tables, as they are filled.
 
 ## Where it loses
@@ -47,5 +49,6 @@ The output of the chaos run is identical to a run without kills. Prefix grouping
 - **Text is not bit-for-bit reproducible across batch compositions** in vLLM. A run with kills and one without can differ in text while both are valid; the guarantee is one result per request.
 - **One SQLite file is one writer.** It is built for tens of workers committing hundreds of results a second, not hundreds of workers. Postgres or a sharded store would sit behind the same `Store` class.
 - **Durability is against process death, not power loss** (`synchronous=NORMAL`). The job directory belongs on persistent or network storage, not the preempted machine's local disk.
+- **The simulator is only as good as its inputs.** Decode step, prefill and load times come from a measured run of the same model on the same GPU; with guessed values the ranking of policies is usually right and the absolute times are not. It models the decode schedule and the coordinator's bookkeeping, not the engine's memory pressure or the store's commit cost.
 - **The planner trusts its measurements.** A pool whose rate changes (a new model, a throttled GPU) is re-measured only as results arrive, and a pool with no results and no `rate=` prior is left at its configured size.
 - **Snapshots and KV tiers are measured only where the runbook's GPU steps have run.** Their benefit depends on disk bandwidth and on how much of the prompt is shared, and the tables say for which workload the numbers hold.

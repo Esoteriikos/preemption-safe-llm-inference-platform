@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .backends.base import BackendConfig
-from .chaos import ChaosConfig, ChaosSchedule
+from .chaos import ChaosConfig, ChaosSchedule, ChaosTrace, TraceKill
 from .job import JobDir
 from .pools import Plan, PoolConfig, PoolEstimate, plan
 from .status import Status, compute_status
@@ -51,6 +51,8 @@ class RunConfig:
     pools: list[PoolConfig] = field(default_factory=list)
     deadline_s: float | None = None
     replan_s: float = 30.0
+    chaos_trace: list[TraceKill] = field(default_factory=list)
+    chaos_seed: int = 0
 
     def effective_pools(self) -> list[PoolConfig]:
         if self.pools:
@@ -79,6 +81,11 @@ class RunConfig:
             "deadline_s": self.deadline_s,
             "pools": [p.to_dict() for p in self.effective_pools()],
         }
+        if self.chaos_trace:
+            d["chaos_trace"] = [
+                {"t_s": k.t_s, "kind": "hard" if k.hard else "soft", "pool": k.pool}
+                for k in self.chaos_trace
+            ]
         if self.chaos:
             d["chaos"] = {
                 "mean_interval_s": self.chaos.mean_interval_s,
@@ -268,10 +275,16 @@ class Coordinator:
                     self.soft_kill(store, wp, now, kind="scaled")
 
     def chaos_step(
-        self, store: Store, schedule: ChaosSchedule | None, now: float, pool: str | None
+        self,
+        store: Store,
+        schedule: ChaosSchedule | ChaosTrace | None,
+        now: float,
+        pool: str | None,
     ) -> None:
         if schedule is None or not schedule.due(now):
             return
+        if isinstance(schedule, ChaosTrace):
+            pool = schedule.pool() or pool
         candidates = [
             w
             for w, wp in self.procs.items()
@@ -391,7 +404,11 @@ class Coordinator:
         self.started = False
         with Store(self.job.state_file) as store:
             run_id = store.start_run(cfg.params(), now=t0)
-            schedule = ChaosSchedule(cfg.chaos, t0) if cfg.chaos else None
+            schedule: ChaosSchedule | ChaosTrace | None = None
+            if cfg.chaos:
+                schedule = ChaosSchedule(cfg.chaos, t0)
+            elif cfg.chaos_trace:
+                schedule = ChaosTrace(cfg.chaos_trace, t0, seed=cfg.chaos_seed)
             pool_schedules = {
                 name: ChaosSchedule(p.chaos, t0) for name, p in self.pools.items() if p.chaos
             }
