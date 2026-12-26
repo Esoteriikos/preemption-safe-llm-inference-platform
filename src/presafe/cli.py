@@ -13,7 +13,16 @@ from . import __version__
 from .backends.base import BackendConfig
 from .chaos import ChaosConfig
 from .coordinator import Coordinator, RunConfig
-from .job import JobDir, JobError, Request, new_meta, read_requests, write_jsonl
+from .job import (
+    DEFAULT_GROUP_BY,
+    JobDir,
+    JobError,
+    Request,
+    group_key,
+    new_meta,
+    read_requests,
+    write_jsonl,
+)
 from .status import compute_status, format_status, render_html
 from .store import Store
 
@@ -112,22 +121,38 @@ def run_config_from_args(args: argparse.Namespace) -> RunConfig:
 # ---- commands ---------------------------------------------------------------------
 
 
-def submit(requests_path: Path, job_path: Path, name: str | None = None) -> int:
+def submit(
+    requests_path: Path,
+    job_path: Path,
+    name: str | None = None,
+    group_by: str = DEFAULT_GROUP_BY,
+) -> int:
     """Create a job directory from a request file. Returns the request count."""
     job = JobDir(job_path)
     if job.exists():
         raise JobError(f"{job_path} already holds a job; choose another directory or resume it")
     requests = read_requests(requests_path)
+    for r in requests[:1]:
+        group_key(r, group_by)  # validates the policy before anything is written
     job.root.mkdir(parents=True, exist_ok=True)
     write_jsonl(job.requests_file, (r.to_line() for r in requests))
     with Store(job.state_file) as store:
-        store.load_requests(requests)
-    job.write_meta(new_meta(name or job_path.name, requests_path, requests))
+        store.load_requests(requests, group_by)
+    job.write_meta(new_meta(name or job_path.name, requests_path, requests, group_by))
     return len(requests)
 
 
+def add_group_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--group-by",
+        default=DEFAULT_GROUP_BY,
+        help="lease requests that share a key to the same worker: prefix:N (first N prompt"
+        f" characters), field:NAME (a request parameter) or none; default {DEFAULT_GROUP_BY}",
+    )
+
+
 def cmd_submit(args: argparse.Namespace) -> int:
-    n = submit(Path(args.requests), Path(args.job), args.name)
+    n = submit(Path(args.requests), Path(args.job), args.name, args.group_by)
     print(f"submitted {n} requests to {args.job}")
     return 0
 
@@ -137,7 +162,7 @@ def cmd_run(args: argparse.Namespace, *, resume: bool = False) -> int:
     if not job.exists():
         if resume or not getattr(args, "requests", None):
             raise JobError(f"{args.job} is not a job directory; submit first or pass --requests")
-        n = submit(Path(args.requests), job.root)
+        n = submit(Path(args.requests), job.root, group_by=args.group_by)
         if not args.json:
             print(f"submitted {n} requests to {args.job}", flush=True)
     cfg = run_config_from_args(args)
@@ -233,12 +258,19 @@ TOPICS = (
 def cmd_gen(args: argparse.Namespace) -> int:
     rng = random.Random(args.seed)
     lo, hi = args.min_tokens, args.max_tokens
+    prefixes = []
+    for g in range(args.prefix_groups):
+        head = f"You are assistant {g}. Answer briefly and only about {TOPICS[g % len(TOPICS)]}. "
+        prefixes.append((head * (args.prefix_chars // len(head) + 1))[: args.prefix_chars])
     lines = []
     for i in range(args.count):
         topic = rng.choice(TOPICS)
+        prompt = f"Explain {topic} in {rng.randint(1, 4)} sentences."
+        if prefixes:
+            prompt = prefixes[rng.randrange(len(prefixes))] + "\n" + prompt
         req = Request(
             id=f"req-{i:06d}",
-            prompt=f"Explain {topic} in {rng.randint(1, 4)} sentences.",
+            prompt=prompt,
             max_tokens=rng.randint(lo, hi),
             params={"temperature": 0.0},
         )
@@ -296,11 +328,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("requests", help="JSONL file: {id, prompt, max_tokens, ...} per line")
     p.add_argument("--job", required=True, help="job directory to create")
     p.add_argument("--name")
+    add_group_arg(p)
     p.set_defaults(func=cmd_submit)
 
     p = sub.add_parser("run", help="run a job with N workers until every request is done")
     p.add_argument("--job", required=True)
     p.add_argument("--requests", help="submit this file first if the job does not exist yet")
+    add_group_arg(p)
     add_run_args(p)
     add_worker_args(p)
     add_backend_args(p)
@@ -369,6 +403,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-tokens", type=int, default=16)
     p.add_argument("--max-tokens", type=int, default=64)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument(
+        "--prefix-groups",
+        type=int,
+        default=0,
+        help="give each request one of N shared prompt prefixes (system prompts)",
+    )
+    p.add_argument("--prefix-chars", type=int, default=512, help="length of each shared prefix")
     p.set_defaults(func=cmd_gen)
 
     return parser

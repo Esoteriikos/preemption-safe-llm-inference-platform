@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .job import Request, Result
+from .job import DEFAULT_GROUP_BY, Request, Result, group_key
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS requests (
@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS requests (
     lease_expires REAL,
     lease_started REAL,
     attempts      INTEGER NOT NULL DEFAULT 0,
-    done_at       REAL
+    done_at       REAL,
+    group_key     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS requests_state_seq ON requests (state, seq);
 CREATE INDEX IF NOT EXISTS requests_owner ON requests (lease_owner);
@@ -114,6 +115,7 @@ class Lease:
     gen: int
     attempt: int
     expires: float
+    group: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +146,15 @@ class Store:
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
         self._conn.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(requests)")}
+        if "group_key" not in cols:
+            self._conn.execute("ALTER TABLE requests ADD COLUMN group_key TEXT NOT NULL DEFAULT ''")
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS requests_group ON requests (group_key, state, seq)"
+        )
 
     def close(self) -> None:
         self._conn.close()
@@ -168,18 +179,36 @@ class Store:
 
     # ---- requests -----------------------------------------------------------------
 
-    def load_requests(self, requests: list[Request]) -> int:
+    def load_requests(self, requests: list[Request], group_by: str = DEFAULT_GROUP_BY) -> int:
         """Insert requests in file order. A second call with the same ids is a no-op."""
         with self._tx() as c:
             c.executemany(
-                "INSERT OR IGNORE INTO requests (id, seq, prompt, max_tokens, params)"
-                " VALUES (?, ?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO requests (id, seq, prompt, max_tokens, params, group_key)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
                 (
-                    (r.id, seq, r.prompt, r.max_tokens, json.dumps(r.params, sort_keys=True))
+                    (
+                        r.id,
+                        seq,
+                        r.prompt,
+                        r.max_tokens,
+                        json.dumps(r.params, sort_keys=True),
+                        group_key(r, group_by),
+                    )
                     for seq, r in enumerate(requests)
                 ),
             )
             return c.execute("SELECT COUNT(*) FROM requests").fetchone()[0]
+
+    def group_counts(self, now: float | None = None) -> dict[str, int]:
+        """Requests still to do (pending or expired lease) per group, largest first."""
+        now = time.time() if now is None else now
+        cur = self._conn.execute(
+            "SELECT group_key, COUNT(*) AS n FROM requests"
+            " WHERE state = 'pending' OR (state = 'leased' AND lease_expires < ?)"
+            " GROUP BY group_key ORDER BY n DESC, MIN(seq)",
+            (now,),
+        )
+        return {r["group_key"]: r["n"] for r in cur}
 
     def counts(self, now: float | None = None) -> Counts:
         now = time.time() if now is None else now
@@ -192,10 +221,37 @@ class Store:
         ).fetchone()
         return Counts(*(int(v or 0) for v in row))
 
+    AVAILABLE = "(state = 'pending' OR (state = 'leased' AND lease_expires < ?))"
+
+    def _candidates(
+        self, c: sqlite3.Connection, now: float, n: int, group: str | None, exclude: list[str]
+    ) -> list[sqlite3.Row]:
+        sql = f"SELECT id, state, lease_owner, group_key FROM requests WHERE {self.AVAILABLE}"
+        args: list[Any] = [now]
+        if group is not None:
+            sql += " AND group_key = ?"
+            args.append(group)
+        if exclude:
+            sql += f" AND id NOT IN ({','.join('?' * len(exclude))})"
+            args.extend(exclude)
+        sql += " ORDER BY seq LIMIT ?"
+        args.append(n)
+        return c.execute(sql, args).fetchall()
+
     def lease(
-        self, worker_id: str, n: int, lease_s: float, now: float | None = None
+        self,
+        worker_id: str,
+        n: int,
+        lease_s: float,
+        now: float | None = None,
+        prefer_group: str | None = None,
     ) -> list[Lease]:
         """Take up to ``n`` requests that are pending or whose lease has expired.
+
+        Order of preference: the worker's ``prefer_group`` (the group it just
+        worked on, so its prefix cache is warm), then the group with the most
+        work left, then anything in file order. A batch therefore holds at most
+        a few groups, and a group tends to stay on one worker.
 
         Reclaiming an expired lease bumps ``lease_gen`` so the previous owner's
         late ``complete()`` is rejected, and records a ``lease_reclaimed`` event.
@@ -204,12 +260,22 @@ class Store:
         if n < 1:
             return []
         with self._tx() as c:
-            rows = c.execute(
-                "SELECT id, state, lease_owner FROM requests"
-                " WHERE state = 'pending' OR (state = 'leased' AND lease_expires < ?)"
-                " ORDER BY seq LIMIT ?",
-                (now, n),
-            ).fetchall()
+            rows: list[sqlite3.Row] = []
+            if prefer_group is not None:
+                rows = self._candidates(c, now, n, prefer_group, [])
+            if len(rows) < n:
+                taken = [r["id"] for r in rows]
+                best = c.execute(
+                    f"SELECT group_key FROM requests WHERE {self.AVAILABLE}"
+                    f" AND group_key != ? GROUP BY group_key"
+                    f" ORDER BY COUNT(*) DESC, MIN(seq) LIMIT 1",
+                    (now, "" if prefer_group is None else prefer_group),
+                ).fetchone()
+                if best is not None:
+                    rows += self._candidates(c, now, n - len(rows), best["group_key"], taken)
+            if len(rows) < n:
+                taken = [r["id"] for r in rows]
+                rows += self._candidates(c, now, n - len(rows), None, taken)
             if not rows:
                 return []
             ids = [r["id"] for r in rows]
@@ -230,8 +296,8 @@ class Store:
                 ),
             )
             full = c.execute(
-                f"SELECT id, seq, prompt, max_tokens, params, lease_gen, attempts, lease_expires"
-                f" FROM requests WHERE id IN ({marks}) ORDER BY seq",
+                f"SELECT id, seq, prompt, max_tokens, params, lease_gen, attempts, lease_expires,"
+                f" group_key FROM requests WHERE id IN ({marks}) ORDER BY group_key, seq",
                 ids,
             ).fetchall()
         return [
@@ -246,6 +312,7 @@ class Store:
                 gen=r["lease_gen"],
                 attempt=r["attempts"],
                 expires=r["lease_expires"],
+                group=r["group_key"],
             )
             for r in full
         ]

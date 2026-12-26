@@ -108,6 +108,18 @@ uv run python scripts/policy_sweep.py --model Qwen/Qwen2.5-7B-Instruct --request
     --out results/policy_sweep.json
 ```
 
+### Prefix grouping
+
+| group-by | time s | tokens/s | billed s | useful s | hardware | commit |
+|---|---|---|---|---|---|---|
+| prefix:2048 | | | | | | |
+| none | | | | | | |
+
+```
+uv run python scripts/prefix_grouping.py --model Qwen/Qwen2.5-7B-Instruct --requests 2000 \
+    --workers 1 --prefix-groups 16 --prefix-chars 2048 --out results/prefix_grouping.json
+```
+
 ## Design
 
 **The hard problem** is what to save, and how often, so that checkpointing costs less than the work it protects. The checkpoint unit here is one finished request, and the two knobs are batch size (how much decode work is in flight and lost on a hard kill) and lease length (how long a dead worker's requests stay stuck before another worker may take them). The policy sweep above measures both. Partial-sequence checkpoints and KV cache tiers are the next step and are listed in `PLAN.md`.
@@ -117,6 +129,8 @@ uv run python scripts/policy_sweep.py --model Qwen/Qwen2.5-7B-Instruct --request
 **Exactly one result per request.** The first commit wins. `complete()` only succeeds if the caller still holds the current lease (same owner, same lease generation). When a lease expires and another worker takes the request, the late result from the first worker is rejected and its compute is counted as wasted. Rejected: last-writer-wins, because the first result may already have been exported and would silently change. Rejected: deduplicating at export time, because that leaves the store itself inconsistent.
 
 **Preemption notice vs. hard kill.** A soft kill sends SIGTERM (CTRL_BREAK on Windows) and sets a stop flag in the state file; the worker stops at the next decode boundary, commits finished sequences, releases unfinished leases at once, and exits. A hard kill is `SIGKILL`/`TerminateProcess`; the leases expire and get reclaimed. Both paths run in CI on Linux and Windows.
+
+**Requests that share a prompt prefix go to the same worker.** At submit time every request gets a group key (`--group-by prefix:N`, the first N prompt characters; `field:NAME`; or `none`). A worker's lease asks first for the group it just worked on, then for the group with the most work left, then for anything in file order. So a shared system prompt stays on one worker in runs of batches and vLLM's prefix cache (on by default) serves it, instead of every worker paying the prefill for every prefix and evicting each other's blocks. Results are still exported in file order. Rejected: sorting the whole file by prefix at submit time, because a long run of one group would leave other workers idle at the end and would break the one-group-per-worker affinity anyway once leases interleave.
 
 **Backends.** `vllm` runs `vllm.LLM` in the worker process; `vllm-server` sends each request of a batch to an OpenAI-compatible endpoint and lets the server batch. Both implement one small interface (load, generate with a stop check, per-result compute attribution), and a deployment can supply its own engine as `module:Class`. The queue, lease, checkpoint and chaos logic is tested with a deterministic test double under `tests/` that reproduces the shape of GPU decoding: fixed wall time per step for the whole batch.
 

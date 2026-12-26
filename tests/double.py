@@ -11,12 +11,19 @@ undisturbed run byte for byte. About half the requests stop early with an
 
 Options (``BackendConfig.extra``): ``per_token_s`` (default 0.01),
 ``startup_s`` (default 0), ``seed`` (default 0).
+
+Prefix cache: ``prefill_block_s`` (default 0) is the time to prefill one
+block of ``prefill_block_chars`` (default 64) prompt characters that is not
+in this worker's cache; the cache holds ``prefill_cache_blocks`` (default
+64) blocks with LRU eviction, keyed by the prompt prefix up to the block,
+which is how an engine's prefix cache behaves.
 """
 
 from __future__ import annotations
 
 import hashlib
 import time
+from collections import OrderedDict
 from collections.abc import Iterator
 
 from presafe.backends.base import Backend, BackendConfig, StopCheck
@@ -37,9 +44,12 @@ WORDS = (
 ).split()
 
 
-def double_config(per_token_s: float = 0.0, startup_s: float = 0.0, seed: int = 0) -> BackendConfig:
+def double_config(
+    per_token_s: float = 0.0, startup_s: float = 0.0, seed: int = 0, **extra: object
+) -> BackendConfig:
     return BackendConfig(
-        name=DOUBLE, extra={"per_token_s": per_token_s, "startup_s": startup_s, "seed": seed}
+        name=DOUBLE,
+        extra={"per_token_s": per_token_s, "startup_s": startup_s, "seed": seed, **extra},
     )
 
 
@@ -75,6 +85,28 @@ class StepBackend(Backend):
         self.per_token_s = config.opt("per_token_s", 0.01)
         self.startup_s = config.opt("startup_s", 0.0)
         self.seed = config.opt("seed", 0)
+        self.prefill_block_s = config.opt("prefill_block_s", 0.0)
+        self.block_chars = config.opt("prefill_block_chars", 64)
+        self.cache_blocks = config.opt("prefill_cache_blocks", 64)
+        self.cache: OrderedDict[str, None] = OrderedDict()
+        self.cache_hits = 0
+        self.cache_misses = 0
+
+    def _prefill_misses(self, prompt: str) -> int:
+        """Blocks of this prompt not in the cache; inserts them (LRU) and returns the count."""
+        misses = 0
+        for end in range(self.block_chars, len(prompt) + 1, self.block_chars):
+            key = hashlib.sha1(prompt[:end].encode()).hexdigest()
+            if key in self.cache:
+                self.cache.move_to_end(key)
+                self.cache_hits += 1
+            else:
+                misses += 1
+                self.cache_misses += 1
+                self.cache[key] = None
+                if len(self.cache) > self.cache_blocks:
+                    self.cache.popitem(last=False)
+        return misses
 
     def load(self) -> None:
         if self.startup_s > 0:
@@ -84,6 +116,14 @@ class StepBackend(Backend):
         plan = {r.id: planned_length(self.seed, r) for r in requests}
         produced = {r.id: 0 for r in requests}
         compute = {r.id: 0.0 for r in requests}
+        if self.prefill_block_s > 0:
+            misses = {r.id: self._prefill_misses(r.prompt) for r in requests}
+            t0 = time.perf_counter()
+            time.sleep(self.prefill_block_s * sum(misses.values()))
+            spent = time.perf_counter() - t0
+            total = sum(misses.values()) or 1
+            for r in requests:
+                compute[r.id] += spent * misses[r.id] / total
         active = list(requests)
         while active:
             if should_stop():

@@ -62,3 +62,17 @@ def test_write_jsonl_is_atomic(tmp_path):
     assert n == 3
     assert not (tmp_path / "results.jsonl.tmp").exists()
     assert [json.loads(line)["id"] for line in out.read_text().splitlines()] == ["0", "1", "2"]
+
+
+def test_group_key_policies():
+    from presafe.job import group_key
+
+    r = Request(id="a", prompt="SYSTEM: be brief\nuser: hi", max_tokens=4, params={"tenant": "t1"})
+    assert group_key(r, "prefix:6") == "SYSTEM"
+    assert group_key(r, "prefix:1000") == r.prompt
+    assert group_key(r, "field:tenant") == "t1"
+    assert group_key(r, "field:missing") == ""
+    assert group_key(r, "none") == ""
+    for bad in ("prefix:0", "field:", "shape"):
+        with pytest.raises(JobError):
+            group_key(r, bad)

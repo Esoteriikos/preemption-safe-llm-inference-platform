@@ -46,6 +46,17 @@ uv run python scripts/policy_sweep.py --model Qwen/Qwen2.5-7B-Instruct --request
 
 Two workers on one GPU: add `--backend-opt gpu_memory_utilization=0.45`.
 
+## 4. Prefix grouping
+
+Fills: README, "Prefix grouping". About 40 minutes (two runs of 2,000 requests with 2 KB shared prefixes).
+
+```
+uv run python scripts/prefix_grouping.py --model Qwen/Qwen2.5-7B-Instruct --requests 2000 \
+    --workers 1 --prefix-groups 16 --prefix-chars 2048 --out results/prefix_grouping.json
+```
+
+With one worker the gain comes from prefix cache locality inside the engine (fewer evictions between batches); with `--workers 2` on two GPUs it also shows the cross-worker effect.
+
 ## After the runs
 
 Update `PLAN.md` `## Status`: the level line and the list of open runs. Commit the three JSON files and the README rows in one `docs/` PR.

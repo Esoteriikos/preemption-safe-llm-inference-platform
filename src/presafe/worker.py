@@ -56,6 +56,7 @@ class Worker:
         self.stop = threading.Event()
         self._lock = threading.Lock()
         self._current: list[Lease] = []
+        self.prefer_group: str | None = None
         self.exit_reason = "error"
         self.batches = 0
         self.committed = 0
@@ -125,7 +126,9 @@ class Worker:
                 f"ready (backend={backend.name}, batch={self.batch_size}, lease={self.lease_s}s)"
             )
             while not self.stop.is_set():
-                leases = store.lease(self.worker_id, self.batch_size, self.lease_s)
+                leases = store.lease(
+                    self.worker_id, self.batch_size, self.lease_s, prefer_group=self.prefer_group
+                )
                 if not leases:
                     if store.counts().finished:
                         self.exit_reason = "finished"
@@ -133,6 +136,8 @@ class Worker:
                     self.stop.wait(self.poll_s)
                     continue
                 self.batches += 1
+                groups = [lease.group for lease in leases]
+                self.prefer_group = max(set(groups), key=groups.count)
                 with self._lock:
                     self._current = list(leases)
                 by_id = {lease.request.id: lease for lease in leases}
