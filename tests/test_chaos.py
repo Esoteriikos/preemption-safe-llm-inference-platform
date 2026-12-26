@@ -160,7 +160,8 @@ def chaos_run(tmp_path: Path, n: int, report: Path | None) -> None:
     print("\nchaos summary:", json.dumps(summary, indent=1))
     if report:
         report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+        with report.open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(summary, indent=1) + "\n")
 
 
 def git_commit() -> str:

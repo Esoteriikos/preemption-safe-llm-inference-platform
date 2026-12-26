@@ -175,19 +175,26 @@ def cmd_run(args: argparse.Namespace, *, resume: bool = False) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     job = JobDir(Path(args.job))
     meta = job.read_meta()
-    now = time.time()
-    with Store(job.state_file) as store:
-        st = compute_status(store, args.price_per_gpu_hour, now=now)
-        workers = store.workers()
-    if args.html:
-        Path(args.html).write_text(render_html(st, meta["name"], workers, now), encoding="utf-8")
-    if args.json:
-        print(json.dumps(st.to_dict(), indent=1))
-    else:
-        print(format_status(st, meta["name"]))
+    while True:
+        now = time.time()
+        with Store(job.state_file) as store:
+            st = compute_status(store, args.price_per_gpu_hour, now=now)
+            workers = store.workers()
         if args.html:
-            print(f"wrote {args.html}")
-    return 0
+            Path(args.html).write_text(
+                render_html(st, meta["name"], workers, now), encoding="utf-8"
+            )
+        if args.json:
+            print(json.dumps(st.to_dict(), indent=1))
+        else:
+            if args.watch:
+                print("\033[2J\033[H", end="")
+            print(format_status(st, meta["name"]), flush=True)
+            if args.html and not args.watch:
+                print(f"wrote {args.html}")
+        if not args.watch or st.finished:
+            return 0
+        time.sleep(args.watch)
 
 
 def cmd_results(args: argparse.Namespace) -> int:
@@ -290,6 +297,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--price-per-gpu-hour", type=float, default=2.0)
     p.add_argument("--html", help="also write an HTML dashboard to this file")
     p.add_argument("--json", action="store_true")
+    p.add_argument(
+        "--watch", type=float, metavar="SECONDS", help="redraw every N seconds until finished"
+    )
     p.set_defaults(func=cmd_status)
 
     p = sub.add_parser("results", help="export results as JSONL in request order")
