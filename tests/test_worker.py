@@ -38,15 +38,26 @@ def test_worker_finishes_job_in_process(tmp_path):
     assert (w.batches, w.committed, w.rejected) == (7, 50, 0)
 
 
-def test_worker_stop_releases_unfinished_leases(tmp_path):
+def test_worker_stop_releases_unfinished_leases(tmp_path, monkeypatch):
     job, _ = make_job(tmp_path, 200, max_tokens=50)
-    w = Worker(job.root, fake(per_token_s=0.002), batch_size=16, lease_s=5, quiet=True)
-    threading.Timer(0.15, w.request_stop, args=("test",)).start()
+    w = Worker(job.root, fake(per_token_s=0.001), batch_size=16, lease_s=5, quiet=True)
+    # a preemption notice arrives right after the 20th commit, i.e. in the middle of a batch
+    real_complete = Store.complete
+    commits = {"n": 0}
+
+    def counting_complete(self, *args, **kwargs):
+        ok = real_complete(self, *args, **kwargs)
+        commits["n"] += ok
+        if commits["n"] == 20:
+            w.request_stop("test")
+        return ok
+
+    monkeypatch.setattr(Store, "complete", counting_complete)
     assert w.run() == "stopped"
     with Store(job.state_file) as s:
         c = s.counts()
         assert c.leased == 0, "a stopped worker leaves nothing leased"
-        assert 0 < c.done < 200
+        assert 20 <= c.done < 200
         assert s.event_counts().get("lease_released", 0) > 0
         (rec,) = s.workers()
         assert rec["exit_reason"] == "stopped"

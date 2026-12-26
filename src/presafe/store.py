@@ -363,11 +363,15 @@ class Store:
     def worker_started(
         self, worker_id: str, pid: int, backend: str, now: float | None = None
     ) -> None:
+        """Register a worker. The coordinator calls this at spawn time and the worker again
+        once its interpreter is up; the earlier start wins so startup time is billed."""
         now = time.time() if now is None else now
         with self._tx() as c:
             c.execute(
-                "INSERT OR REPLACE INTO workers (worker_id, pid, backend, started_at, last_seen)"
-                " VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO workers (worker_id, pid, backend, started_at, last_seen)"
+                " VALUES (?, ?, ?, ?, ?) ON CONFLICT (worker_id) DO UPDATE SET"
+                " pid = excluded.pid, backend = excluded.backend, last_seen = excluded.last_seen,"
+                " started_at = MIN(started_at, excluded.started_at)",
                 (worker_id, pid, backend, now, now),
             )
 

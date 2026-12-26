@@ -145,6 +145,8 @@ class Coordinator:
         else:
             kwargs["start_new_session"] = True
         proc = subprocess.Popen(worker_command(self.job.root, worker_id, self.cfg), **kwargs)
+        # Register now, so a worker killed before its interpreter is up is still billed.
+        store.worker_started(worker_id, proc.pid, self.cfg.backend.name, now=now)
         wp = WorkerProc(worker_id=worker_id, proc=proc, started=now)
         self.procs[worker_id] = wp
         if restart:
@@ -200,7 +202,9 @@ class Coordinator:
     def chaos_step(self, store: Store, schedule: ChaosSchedule | None, now: float) -> None:
         if schedule is None or not schedule.due(now):
             return
-        candidates = [w for w, wp in self.procs.items() if wp.we_killed is None]
+        candidates = [
+            w for w, wp in self.procs.items() if wp.we_killed is None and wp.proc.poll() is None
+        ]
         if not candidates:
             schedule.next_at = now + self.cfg.poll_s
             return

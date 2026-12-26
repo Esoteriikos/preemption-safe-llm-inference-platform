@@ -1,0 +1,41 @@
+{
+ "requests": 10000,
+ "results": 10000,
+ "duplicates": 0,
+ "gaps": 0,
+ "kills_soft": 31,
+ "kills_hard": 31,
+ "worker_restarts": 62,
+ "workers_total": 66,
+ "leases_reclaimed": 140,
+ "leases_released": 194,
+ "results_rejected": 0,
+ "retried_results": 328,
+ "wall_s_chaos": 44.279831409454346,
+ "wall_s_no_chaos": 6.323224067687988,
+ "billed_s": 155.9473512172699,
+ "useful_s": 54.67119955011224,
+ "startup_s": 50.60753273963928,
+ "wasted_s": 101.27615166715765,
+ "wasted_fraction": 0.6494252763938073,
+ "results_equal_chaos_off_run": true,
+ "config": {
+  "workers": 4,
+  "batch_size": 16,
+  "lease_s": 1.0,
+  "per_token_s": 0.001,
+  "startup_s": 0.2,
+  "grace_s": 0.5,
+  "restart_delay_s": 0.1,
+  "chaos_mean_interval_s": 0.6,
+  "chaos_hard_fraction": 0.5,
+  "chaos_seed": 42
+ },
+ "machine": {
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+  "python": "3.13.14",
+  "commit": "4e9d7a1"
+ },
+ "test_wall_s": 52.66005206108093
+}

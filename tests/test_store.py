@@ -127,6 +127,13 @@ def test_worker_exit_first_writer_wins(store):
     assert (w["exited_at"], w["exit_reason"], w["ready_at"]) == (104.0, "soft_kill", 101.0)
 
 
+def test_worker_registration_keeps_earliest_start(store):
+    store.worker_started("w1", pid=0, backend="fake", now=100.0)  # coordinator, at spawn
+    store.worker_started("w1", pid=42, backend="fake", now=100.4)  # the worker itself
+    (w,) = store.workers()
+    assert (w["started_at"], w["pid"], w["last_seen"]) == (100.0, 42, 100.4)
+
+
 def test_runs_and_finished_meta(store):
     run = store.start_run({"workers": 2}, now=100.0)
     assert store.get_meta("first_run_at") == 100.0
