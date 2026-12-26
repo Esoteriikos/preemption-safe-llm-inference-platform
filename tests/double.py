@@ -1,14 +1,16 @@
-"""Deterministic fake backend: no model, configurable time per decode step.
+"""Test double for the backend interface: deterministic tokens, a fixed wall time per
+decode step for the whole batch, and a configurable load time.
 
-It imitates how a GPU decodes a batch: every step produces one token for
-every active sequence and takes ``per_token_s`` wall time regardless of
-how many sequences are active. So a bigger batch gives more throughput, and
-losing a batch to a kill loses more work. Output text is a hash-driven
-sequence of words, the same for the same (seed, prompt, max_tokens), which
-is what lets the chaos test compare against a chaos-off run.
+Every step produces one token for every active sequence and takes
+``per_token_s`` regardless of how many sequences are active, which is the
+shape a GPU decode step has: a bigger batch gives more throughput and
+loses more work when killed. Output text is hash-driven, the same for the
+same (seed, prompt, max_tokens), so a chaos run can be compared with an
+undisturbed run byte for byte. About half the requests stop early with an
+``eos`` finish so batches have mixed lengths.
 
-About half the requests stop early with an ``eos`` finish, so batches have
-mixed lengths like a real workload.
+Options (``BackendConfig.extra``): ``per_token_s`` (default 0.01),
+``startup_s`` (default 0), ``seed`` (default 0).
 """
 
 from __future__ import annotations
@@ -17,8 +19,10 @@ import hashlib
 import time
 from collections.abc import Iterator
 
-from ..job import Request, Result
-from .base import Backend, BackendConfig, StopCheck
+from presafe.backends.base import Backend, BackendConfig, StopCheck
+from presafe.job import Request, Result
+
+DOUBLE = "tests.double:StepBackend"
 
 WORDS = (
     "the of and to in is was for on that with as by at from this be are or an "
@@ -33,6 +37,12 @@ WORDS = (
 ).split()
 
 
+def double_config(per_token_s: float = 0.0, startup_s: float = 0.0, seed: int = 0) -> BackendConfig:
+    return BackendConfig(
+        name=DOUBLE, extra={"per_token_s": per_token_s, "startup_s": startup_s, "seed": seed}
+    )
+
+
 def _digest(seed: int, prompt: str) -> bytes:
     return hashlib.sha256(f"{seed}\x00{prompt}".encode()).digest()
 
@@ -40,8 +50,7 @@ def _digest(seed: int, prompt: str) -> bytes:
 def planned_length(seed: int, request: Request) -> int:
     """How many tokens this request will produce: max_tokens or an earlier eos."""
     d = _digest(seed, request.prompt)
-    span = 2 * request.max_tokens
-    n = 1 + int.from_bytes(d[:4], "big") % span
+    n = 1 + int.from_bytes(d[:4], "big") % (2 * request.max_tokens)
     return min(n, request.max_tokens)
 
 
@@ -51,21 +60,21 @@ def token_at(seed: int, request: Request, i: int) -> str:
 
 
 def expected_result(seed: int, request: Request) -> Result:
-    """The result the fake backend will produce, computed without running it."""
+    """The result the double will produce, computed without running it."""
     n = planned_length(seed, request)
     text = " ".join(token_at(seed, request, i) for i in range(n))
     reason = "length" if n == request.max_tokens else "eos"
     return Result(id=request.id, text=text, tokens=n, finish_reason=reason)
 
 
-class FakeBackend(Backend):
-    name = "fake"
+class StepBackend(Backend):
+    name = "step-double"
 
     def __init__(self, config: BackendConfig) -> None:
         super().__init__(config)
-        self.per_token_s = float(config.per_token_s)
-        self.startup_s = float(config.startup_s)
-        self.seed = int(config.seed)
+        self.per_token_s = config.opt("per_token_s", 0.01)
+        self.startup_s = config.opt("startup_s", 0.0)
+        self.seed = config.opt("seed", 0)
 
     def load(self) -> None:
         if self.startup_s > 0:
@@ -82,8 +91,7 @@ class FakeBackend(Backend):
             t0 = time.perf_counter()
             if self.per_token_s > 0:
                 time.sleep(self.per_token_s)
-            step_s = time.perf_counter() - t0
-            share = step_s / len(active)
+            share = (time.perf_counter() - t0) / len(active)
             still = []
             for r in active:
                 produced[r.id] += 1

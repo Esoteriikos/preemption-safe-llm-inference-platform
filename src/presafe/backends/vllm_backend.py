@@ -1,12 +1,13 @@
-"""vLLM backend for when a GPU is available.
+"""vLLM in-process backend: ``vllm.LLM`` on the worker's GPU.
 
-Not run by this repository's tests: no machine with a GPU was available
-while it was written. It follows the ``vllm.LLM.generate`` API and the
-same ``Backend`` contract. A whole batch is one ``generate`` call, so a
-preemption notice is honoured only between batches; keep batches small
-enough to finish inside the grace period, or let the lease expire.
+A whole batch is one ``generate`` call, so a preemption notice is honoured
+between batches; keep batches small enough to finish inside the grace
+period, or let the lease expire and be reclaimed.
 
-Install with ``pip install presafe[vllm]``.
+Install with ``pip install presafe[vllm]``. Options via ``--backend-opt``:
+``gpu_memory_utilization`` (default 0.9), ``max_model_len``,
+``tensor_parallel_size`` (default 1), ``dtype`` (default auto),
+``enable_prefix_caching`` (default true).
 """
 
 from __future__ import annotations
@@ -31,12 +32,16 @@ class VllmBackend(Backend):
     def load(self) -> None:
         from vllm import LLM
 
+        cfg = self.config
         kwargs = {
             "model": self.model_name,
-            "gpu_memory_utilization": float(self.config.extra.get("gpu_memory_utilization", 0.9)),
+            "gpu_memory_utilization": cfg.opt("gpu_memory_utilization", 0.9),
+            "tensor_parallel_size": cfg.opt("tensor_parallel_size", 1),
+            "dtype": cfg.opt("dtype", "auto"),
+            "enable_prefix_caching": cfg.opt("enable_prefix_caching", True),
         }
-        if "max_model_len" in self.config.extra:
-            kwargs["max_model_len"] = int(self.config.extra["max_model_len"])
+        if "max_model_len" in cfg.extra:
+            kwargs["max_model_len"] = cfg.opt("max_model_len", 0)
         self.llm = LLM(**kwargs)
 
     def generate(self, requests: list[Request], should_stop: StopCheck) -> Iterator[Result]:
@@ -69,3 +74,6 @@ class VllmBackend(Backend):
                 finish_reason=c.finish_reason or "length",
                 compute_s=shares[r.id],
             )
+
+    def close(self) -> None:
+        self.llm = None

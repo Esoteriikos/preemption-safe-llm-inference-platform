@@ -2,11 +2,10 @@ import threading
 
 import pytest
 
-from presafe.backends.base import BackendConfig
-from presafe.backends.fake import expected_result
 from presafe.job import JobDir, Request, new_meta
 from presafe.store import Store
 from presafe.worker import Worker
+from tests.double import double_config, expected_result
 
 
 def make_job(tmp_path, n, max_tokens=16):
@@ -19,7 +18,7 @@ def make_job(tmp_path, n, max_tokens=16):
 
 
 def fake(**kw):
-    return BackendConfig(name="fake", per_token_s=kw.pop("per_token_s", 0.0), **kw)
+    return double_config(**kw)
 
 
 def test_worker_finishes_job_in_process(tmp_path):

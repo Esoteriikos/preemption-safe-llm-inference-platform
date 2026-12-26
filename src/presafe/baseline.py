@@ -7,7 +7,7 @@ saved before that, so an interruption at any point throws the whole attempt
 away and the supervisor starts over. A preemption notice is no help either:
 the script has no handler, so soft and hard kills both just end it.
 
-The same fake backend and the same chaos schedule as the platform run,
+The same backend and the same chaos schedule as the platform run,
 which makes completion time and wasted work directly comparable.
 """
 

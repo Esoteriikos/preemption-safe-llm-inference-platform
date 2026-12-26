@@ -20,25 +20,19 @@ from .store import Store
 
 def add_backend_args(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("backend")
-    g.add_argument("--backend", default="fake", choices=["fake", "transformers", "vllm"])
-    g.add_argument("--model", help="model name or path (transformers, vllm)")
     g.add_argument(
-        "--per-token-s",
-        type=float,
-        default=0.01,
-        help="fake: seconds per decode step (default 0.01)",
+        "--backend",
+        default="vllm",
+        help="vllm (in-process vllm.LLM, default) or vllm-server (OpenAI-compatible endpoint)",
     )
-    g.add_argument(
-        "--startup-s", type=float, default=0.0, help="fake: simulated model load time (default 0)"
-    )
-    g.add_argument("--device", default="cpu", help="transformers: torch device (default cpu)")
-    g.add_argument("--seed", type=int, default=0, help="fake: output seed (default 0)")
+    g.add_argument("--model", help="model name or path")
     g.add_argument(
         "--backend-opt",
         action="append",
         default=[],
         metavar="KEY=VALUE",
-        help="extra backend option, repeatable",
+        help="backend option, repeatable: gpu_memory_utilization, max_model_len,"
+        " tensor_parallel_size, dtype (vllm); url, api_key, timeout_s (vllm-server)",
     )
 
 
@@ -88,15 +82,7 @@ def backend_from_args(args: argparse.Namespace) -> BackendConfig:
             raise SystemExit(f"--backend-opt expects KEY=VALUE, got {opt!r}")
         k, v = opt.split("=", 1)
         extra[k] = v
-    return BackendConfig(
-        name=args.backend,
-        model=args.model,
-        per_token_s=args.per_token_s,
-        startup_s=args.startup_s,
-        device=args.device,
-        seed=args.seed,
-        extra=extra,
-    )
+    return BackendConfig(name=args.backend, model=args.model, extra=extra)
 
 
 def run_config_from_args(args: argparse.Namespace) -> RunConfig:
