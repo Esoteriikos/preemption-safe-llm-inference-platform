@@ -20,14 +20,7 @@ uv run presafe run --job jobs/chaos --requests requests.jsonl --workers 2 \
 uv run presafe results --job jobs/chaos
 ```
 
-After this run, the README picture of the dashboard comes from the same job; this writes it (the `browser` group holds Playwright, whose Chromium the second command fetches once):
-
-```
-uv sync --group dev --group browser && uv run playwright install chromium
-uv run presafe ui --job jobs/chaos --screenshot docs/ui-chaos-10k.png --width 1280
-```
-
-Then change the README caption to name this run and the model. `uv run presafe trace --job jobs/chaos --out results/chaos_10k_kills.csv` records the kills it saw; `--chaos-trace results/chaos_10k_kills.csv` replays them in later runs and in `presafe simulate`, and the measured `startup_s` and tokens per second from `presafe status --json` calibrate the simulator (`--startup-s`, `--per-token-s`) for this model and GPU.
+After this run, `uv run presafe trace --job jobs/chaos --out results/chaos_10k_kills.csv` records the kills it saw; `--chaos-trace results/chaos_10k_kills.csv` replays them in later runs and in `presafe simulate`, and the measured `startup_s` and tokens per second from `presafe status --json` calibrate the simulator (`--startup-s`, `--per-token-s`) for this model and GPU.
 
 ## 2. Platform against the baseline
 
@@ -116,6 +109,19 @@ uv run presafe submit bob.jsonl --job jobs/bob_free --owner bob
 uv run presafe fleet --job jobs/ann_capped --job jobs/bob_free --workers 2 --model Qwen/Qwen2.5-7B-Instruct \
     --backend-opt gpu_memory_utilization=0.45 --json > results/fleet_budget.json
 ```
+
+The README picture of the dashboard comes from a fleet run like the first one, with a deadline and a kill every 10 minutes on average; this writes it (the `browser` group holds Playwright, whose Chromium the second command fetches once):
+
+```
+uv run presafe submit ann.jsonl --job jobs/ann --owner ann --weight 3 --budget-usd 6
+uv run presafe submit bob.jsonl --job jobs/bob --owner bob --weight 1 --budget-usd 2
+uv run presafe fleet --job jobs/ann --job jobs/bob --workers 4 --model Qwen/Qwen2.5-7B-Instruct \
+    --backend-opt gpu_memory_utilization=0.22 --deadline-s 3600 --chaos-mean-s 600 --chaos-hard-fraction 0.5
+uv sync --group dev --group browser && uv run playwright install chromium
+uv run presafe ui --job jobs/ann --job jobs/bob --screenshot docs/ui-fleet.png --width 1280
+```
+
+Then change the README caption to name this run, its kill rate and the model.
 
 ## After the runs
 

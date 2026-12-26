@@ -37,6 +37,8 @@ def _page_template() -> str:
 
 
 def _series(store: Store, workers: list[dict[str, Any]], t0: float, t1: float) -> dict[str, Any]:
+    if not workers:
+        return {"buckets": [], "width_s": 1.0, "results_per_s": [], "alive": [], "reclaimed": []}
     span = max(1e-6, t1 - t0)
     n = min(BUCKETS, max(1, int(math.ceil(span))))
     width = span / n

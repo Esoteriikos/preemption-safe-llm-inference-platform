@@ -46,6 +46,7 @@ class FleetConfig:
     timeout_s: float | None = None
     quiet_workers: bool = True
     verbose: bool = False
+    deadline_s: float | None = None  # recorded with the run; the status view reports against it
 
 
 @dataclass(slots=True)
@@ -228,7 +229,15 @@ class Fleet:
         self.stores = [Store(j.state_file) for j in self.jobs]
         self.coordinators = [self._coordinator(j) for j in self.jobs]
         run_ids = [
-            s.start_run({"fleet": True, "workers": cfg.workers, "jobs": len(self.jobs)}, now=t0)
+            s.start_run(
+                {
+                    "fleet": True,
+                    "workers": cfg.workers,
+                    "jobs": len(self.jobs),
+                    "deadline_s": cfg.deadline_s,
+                },
+                now=t0,
+            )
             for s in self.stores
         ]
         schedule = ChaosSchedule(cfg.chaos, t0) if cfg.chaos else None
