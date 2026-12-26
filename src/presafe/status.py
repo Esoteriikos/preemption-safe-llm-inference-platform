@@ -14,8 +14,6 @@ Definitions used everywhere in this project:
 
 from __future__ import annotations
 
-import html
-import json
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -219,68 +217,3 @@ def format_status(st: Status, name: str = "", meta: dict[str, Any] | None = None
                 f"  ${p['cost']:.4f}"
             )
     return "\n".join(lines)
-
-
-def render_html(st: Status, name: str, workers: list[dict[str, Any]], now: float) -> str:
-    pct = 100.0 * st.done / st.total if st.total else 0.0
-    rows = []
-    for w in workers:
-        exited = w["exited_at"]
-        life = (exited if exited is not None else now) - w["started_at"]
-        cells = [
-            html.escape(str(w["worker_id"])),
-            str(w["pid"]),
-            html.escape(str(w["backend"])),
-            f"{life:.1f}s",
-            html.escape(str(w["exit_reason"] or "alive")),
-        ]
-        rows.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
-    cost = f"${st.cost:.4f} at ${st.price_per_gpu_hour:.2f}/GPU-hour"
-    if st.cost_estimate_total is not None and not st.finished:
-        cost += f", estimated total ${st.cost_estimate_total:.4f}"
-    facts = [
-        (
-            "throughput",
-            f"{st.throughput_rps:.1f} req/s overall, {st.recent_rps:.1f} req/s recent,"
-            f" {st.tokens_per_s:.0f} tok/s",
-        ),
-        ("GPU time billed", _fmt_s(st.billed_s)),
-        ("useful", _fmt_s(st.useful_s)),
-        (
-            "wasted",
-            f"{_fmt_s(st.wasted_s)} ({100 * st.wasted_fraction:.1f}%): startup"
-            f" {_fmt_s(st.startup_s)}, rejected results {_fmt_s(st.rejected_s)}",
-        ),
-        ("kills", f"{st.kills_soft} soft, {st.kills_hard} hard; {st.worker_restarts} restarts"),
-        (
-            "recovery",
-            f"{st.leases_reclaimed} leases reclaimed, {st.leases_released} released,"
-            f" {st.results_rejected} results rejected",
-        ),
-        ("cost", cost),
-    ]
-    dl = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in facts)
-    style = (
-        "body{font:14px/1.4 system-ui,sans-serif;margin:2rem;max-width:60rem;color:#222}"
-        ".bar{height:1.2rem;background:#ddd;border-radius:3px;overflow:hidden}"
-        f".bar div{{height:100%;background:#2b7;width:{pct:.1f}%}}"
-        "dl{display:grid;grid-template-columns:12rem 1fr;gap:.2rem 1rem}dt{color:#666}"
-        "table{border-collapse:collapse}"
-        "td,th{border-bottom:1px solid #ddd;padding:.2rem .6rem;text-align:left}"
-        "pre{background:#f6f6f6;padding:.6rem;overflow:auto}"
-    )
-    state = "finished" if st.finished else "running"
-    data = html.escape(json.dumps(st.to_dict(), indent=1))
-    header = "".join(f"<th>{h}</th>" for h in ("worker", "pid", "backend", "lifetime", "exit"))
-    return (
-        '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
-        '<meta http-equiv="refresh" content="5">\n'
-        f"<title>presafe: {html.escape(name)}</title>\n<style>{style}</style></head><body>\n"
-        f"<h1>{html.escape(name)} <small>{state}</small></h1>\n"
-        '<div class="bar"><div></div></div>\n'
-        f"<p>{st.done} of {st.total} done ({pct:.1f}%), {st.pending} pending,"
-        f" {st.leased} leased. Elapsed {_fmt_s(st.elapsed_s)}, eta {_fmt_s(st.eta_s)}.</p>\n"
-        f"<dl>{dl}</dl>\n<h2>Workers</h2>\n"
-        f"<table><tr>{header}</tr>{''.join(rows)}</table>\n"
-        f"<h2>Raw</h2><pre>{data}</pre>\n</body></html>\n"
-    )

@@ -188,4 +188,7 @@ def test_chaos_small(tmp_path):
 @pytest.mark.slow
 def test_chaos_10k(tmp_path):
     report = os.environ.get("PRESAFE_CHAOS_REPORT")
-    chaos_run(tmp_path, 10_000, Path(report) if report else None)
+    keep = os.environ.get("PRESAFE_CHAOS_JOB_DIR")  # keep the job directories here
+    where = Path(keep) if keep else tmp_path
+    where.mkdir(parents=True, exist_ok=True)
+    chaos_run(where, 10_000, Path(report) if report else None)
