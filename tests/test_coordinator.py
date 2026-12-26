@@ -5,12 +5,20 @@ from pathlib import Path
 
 import pytest
 
-from presafe.backends.base import BackendConfig
-from presafe.backends.fake import expected_result
 from presafe.cli import main
 from presafe.job import iter_results, read_requests
 from presafe.store import Store
 from presafe.worker import Worker
+from tests.double import DOUBLE, double_config, expected_result
+
+B = ["--backend", DOUBLE]
+
+
+def opt(**kw):
+    out = []
+    for k, v in kw.items():
+        out += ["--backend-opt", f"{k}={v}"]
+    return out
 
 
 def write_requests(path: Path, n: int, max_tokens: int = 24) -> None:
@@ -48,8 +56,8 @@ def test_run_submits_and_finishes(tmp_path, capsys):
             str(reqs),
             "--workers",
             "2",
-            "--per-token-s",
-            "0.001",
+            *B,
+            *opt(per_token_s=0.001),
         ]
     )
     out = capsys.readouterr().out
@@ -69,9 +77,7 @@ def test_timeout_then_resume_has_no_gaps_or_duplicates(tmp_path, capsys):
     job = tmp_path / "job"
     assert main(["submit", str(reqs), "--job", str(job)]) == 0
     # some progress first, in-process so it does not depend on timing
-    w = Worker(
-        job, BackendConfig(name="fake", per_token_s=0.0), batch_size=8, lease_s=5, quiet=True
-    )
+    w = Worker(job, double_config(), batch_size=8, lease_s=5, quiet=True)
     real_complete = Store.complete
     commits = {"n": 0}
 
@@ -86,8 +92,9 @@ def test_timeout_then_resume_has_no_gaps_or_duplicates(tmp_path, capsys):
         mp.setattr(Store, "complete", stop_after_37)
         assert w.run() == "stopped"
     # then a run that cannot finish in time: 363 requests of 40 steps at 4 ms each need > 7 s
-    common = ["--workers", "2", "--per-token-s", "0.004", "--batch-size", "8", "--grace-s", "2"]
-    rc = main(["run", "--job", str(job), "--timeout-s", "1.5", "--lease-s", "2", *common])
+    common = ["--workers", "2", "--batch-size", "8", "--grace-s", "2", *B]
+    slow = opt(per_token_s=0.004)
+    rc = main(["run", "--job", str(job), "--timeout-s", "1.5", "--lease-s", "2", *common, *slow])
     out = capsys.readouterr().out
     assert rc == 3 and "timed out" in out
     with Store(job / "state.sqlite") as s:
@@ -97,7 +104,7 @@ def test_timeout_then_resume_has_no_gaps_or_duplicates(tmp_path, capsys):
     assert (
         main(["results", "--job", str(job), "--partial", "--out", str(tmp_path / "p.jsonl")]) == 0
     )
-    rc = main(["resume", "--job", str(job), "--per-token-s", "0", "--lease-s", "2", *common])
+    rc = main(["resume", "--job", str(job), "--lease-s", "2", *common])
     out = capsys.readouterr().out
     assert rc == 0, out
     check_complete(job, reqs)
@@ -112,9 +119,9 @@ def test_resume_reclaims_leases_of_a_dead_worker(tmp_path):
     job = tmp_path / "job"
     assert main(["submit", str(reqs), "--job", str(job)]) == 0
     with Store(job / "state.sqlite") as s:
-        s.worker_started("ghost", pid=0, backend="fake")
+        s.worker_started("ghost", pid=0, backend="double")
         assert len(s.lease("ghost", 10, lease_s=0.0)) == 10  # expires at once
-    assert main(["resume", "--job", str(job), "--workers", "1", "--per-token-s", "0"]) == 0
+    assert main(["resume", "--job", str(job), "--workers", "1", *B]) == 0
     check_complete(job, reqs)
     with Store(job / "state.sqlite") as s:
         assert s.event_counts()["lease_reclaimed"] == 10
@@ -141,7 +148,7 @@ def test_status_text_json_and_html(tmp_path, capsys):
     assert main(["status", "--job", str(job)]) == 0
     out = capsys.readouterr().out
     assert "pending      40" in out and "0.0%" in out
-    assert main(["run", "--job", str(job), "--workers", "1", "--per-token-s", "0", "--json"]) == 0
+    assert main(["run", "--job", str(job), "--workers", "1", "--json", *B]) == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["finished"] and summary["done"] == 40 and summary["billed_s"] > 0
     html = tmp_path / "dash.html"

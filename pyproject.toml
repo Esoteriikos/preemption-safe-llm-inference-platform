@@ -8,7 +8,6 @@ license = { text = "MIT" }
 dependencies = []
 
 [project.optional-dependencies]
-transformers = ["torch>=2.6", "transformers>=4.45"]
 vllm = ["vllm>=0.6"]
 
 [project.scripts]
@@ -35,4 +34,7 @@ select = ["E", "F", "I", "UP", "B", "W"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
-markers = ["slow: long-running tests, skipped in CI by default"]
+markers = [
+    "slow: long-running tests, run with --runslow",
+    "gpu: needs a CUDA device and vllm installed",
+]

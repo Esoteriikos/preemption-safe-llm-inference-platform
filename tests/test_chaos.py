@@ -17,12 +17,12 @@ from pathlib import Path
 
 import pytest
 
-from presafe.backends.base import BackendConfig
 from presafe.chaos import ChaosConfig, ChaosSchedule
 from presafe.cli import submit
 from presafe.coordinator import Coordinator, RunConfig
 from presafe.job import iter_results, write_jsonl
 from presafe.store import Store
+from tests.double import double_config
 
 
 def test_schedule_is_reproducible_and_respects_hard_fraction():
@@ -74,7 +74,7 @@ def run_job(job: Path, reqs: Path, chaos: ChaosConfig | None, per_token_s: float
     submit(reqs, job)
     cfg = RunConfig(
         workers=4,
-        backend=BackendConfig(name="fake", per_token_s=per_token_s, startup_s=0.2),
+        backend=double_config(per_token_s=per_token_s, startup_s=0.2),
         batch_size=16,
         lease_s=1.0,
         chaos=chaos,

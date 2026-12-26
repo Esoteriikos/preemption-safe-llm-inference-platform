@@ -2,19 +2,22 @@
 
 A backend turns a batch of requests into results. It yields each result as
 soon as that sequence finishes, so the worker can commit it at once, and it
-checks ``should_stop()`` between decode steps so a preemption notice ends
-the batch quickly. Sequences still unfinished when it stops are simply not
-yielded; the worker releases their leases.
+checks ``should_stop()`` between decode steps where the engine allows, so a
+preemption notice ends the batch quickly. Sequences still unfinished when
+it stops are simply not yielded; the worker releases their leases.
 
 ``compute_s`` on each result is the share of backend wall time spent on that
-sequence: for a step-wise backend the step's duration divided by the
-sequences active in it. The status view adds these up as useful work and
-compares the sum with total worker lifetime to get wasted work.
+sequence. The status view adds these up as useful work and compares the sum
+with total worker lifetime to get wasted work.
+
+Backends: ``vllm`` (in-process ``vllm.LLM``) and ``vllm-server`` (an
+OpenAI-compatible vLLM server over HTTP). ``make_backend`` also accepts a
+``module:Class`` path so a deployment can plug in its own engine.
 """
 
 from __future__ import annotations
 
-import time
+import importlib
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -27,23 +30,26 @@ StopCheck = Callable[[], bool]
 
 @dataclass(slots=True)
 class BackendConfig:
-    name: str = "fake"
+    name: str = "vllm"
     model: str | None = None
-    per_token_s: float = 0.01  # fake: wall time per decode step (whole batch)
-    startup_s: float = 0.0  # fake: simulated model load time
-    device: str = "cpu"  # hf: torch device
-    seed: int = 0  # fake: makes outputs deterministic per (seed, prompt)
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_args(self) -> list[str]:
-        args = ["--backend", self.name, "--per-token-s", str(self.per_token_s)]
-        args += ["--startup-s", str(self.startup_s), "--device", self.device]
-        args += ["--seed", str(self.seed)]
+        args = ["--backend", self.name]
         if self.model:
             args += ["--model", self.model]
         for k, v in self.extra.items():
             args += ["--backend-opt", f"{k}={v}"]
         return args
+
+    def opt(self, key: str, default: Any) -> Any:
+        """An ``extra`` value cast to the default's type (CLI values arrive as strings)."""
+        value = self.extra.get(key, default)
+        if isinstance(default, bool):
+            return value if isinstance(value, bool) else str(value).lower() in ("1", "true", "yes")
+        if isinstance(default, int | float) and not isinstance(value, int | float):
+            return type(default)(value)
+        return value
 
 
 class Backend(ABC):
@@ -76,28 +82,25 @@ def attribute_compute(
 
 
 def make_backend(config: BackendConfig) -> Backend:
-    if config.name == "fake":
-        from .fake import FakeBackend
-
-        return FakeBackend(config)
-    if config.name == "transformers":
-        from .hf import TransformersBackend
-
-        return TransformersBackend(config)
     if config.name == "vllm":
         from .vllm_backend import VllmBackend
 
         return VllmBackend(config)
-    raise ValueError(f"unknown backend {config.name!r}; choose fake, transformers or vllm")
+    if config.name == "vllm-server":
+        from .vllm_server import VllmServerBackend
+
+        return VllmServerBackend(config)
+    if ":" in config.name:
+        module_name, _, class_name = config.name.partition(":")
+        try:
+            cls = getattr(importlib.import_module(module_name), class_name)
+        except (ImportError, AttributeError) as exc:
+            raise ValueError(f"cannot import backend {config.name!r}: {exc}") from None
+        if not (isinstance(cls, type) and issubclass(cls, Backend)):
+            raise ValueError(f"{config.name!r} is not a Backend subclass")
+        return cls(config)
+    raise ValueError(f"unknown backend {config.name!r}; choose vllm or vllm-server")
 
 
 def never_stop() -> bool:
     return False
-
-
-class Clock:
-    """Monotonic wall clock, separated so tests can read elapsed time without sleeping."""
-
-    @staticmethod
-    def now() -> float:
-        return time.perf_counter()
