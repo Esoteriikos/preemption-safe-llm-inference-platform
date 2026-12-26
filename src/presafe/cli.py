@@ -363,6 +363,20 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0 if result.deadline_met else 3
 
 
+def cmd_snapshot(args: argparse.Namespace) -> int:
+    from .backends.vllm_backend import make_snapshot
+
+    engine: dict = {}
+    if args.tensor_parallel_size != 1:
+        engine["tensor_parallel_size"] = args.tensor_parallel_size
+    if args.max_model_len:
+        engine["max_model_len"] = args.max_model_len
+    meta = make_snapshot(args.model, Path(args.out), args.dtype, **engine)
+    print(f"snapshot of {meta['model']} written to {args.out} in {meta['serialize_s']:.0f}s")
+    print(f"load it with: --backend-opt snapshot={args.out}")
+    return 0
+
+
 def cmd_baseline(args: argparse.Namespace) -> int:
     from .baseline import BaselineConfig, dump, format_baseline, run_baseline
 
@@ -455,6 +469,16 @@ def build_parser() -> argparse.ArgumentParser:
     add_worker_args(p)
     add_backend_args(p)
     p.set_defaults(func=cmd_worker)
+
+    p = sub.add_parser(
+        "snapshot", help="serialize a model with tensorizer for fast worker cold starts"
+    )
+    p.add_argument("--model", required=True)
+    p.add_argument("--out", required=True, help="directory for model.tensors and snapshot.json")
+    p.add_argument("--dtype", default="auto")
+    p.add_argument("--tensor-parallel-size", type=int, default=1)
+    p.add_argument("--max-model-len", type=int)
+    p.set_defaults(func=cmd_snapshot)
 
     p = sub.add_parser(
         "plan", help="how many workers of each pool finish by a deadline at the lowest cost"
