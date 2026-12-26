@@ -43,6 +43,14 @@ def test_schedule_is_reproducible_and_respects_hard_fraction():
     assert 0.9 < sum(gaps) / len(gaps) < 1.1
 
 
+def test_max_kills_stops_the_schedule():
+    s = ChaosSchedule(ChaosConfig(mean_interval_s=0.1, seed=1, max_kills=2), 0.0)
+    assert s.due(1e9)
+    s.draw(1e9, ["x"])
+    s.draw(1e9, ["x"])
+    assert not s.due(1e9)
+
+
 def test_bad_chaos_config():
     with pytest.raises(ValueError):
         ChaosConfig(mean_interval_s=0)

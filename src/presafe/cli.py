@@ -65,6 +65,7 @@ def add_run_args(p: argparse.ArgumentParser) -> None:
         help="share of kills that are hard (no notice), default 0.5",
     )
     g.add_argument("--chaos-seed", type=int, default=0)
+    g.add_argument("--chaos-max-kills", type=int, help="stop injecting after this many kills")
     g.add_argument(
         "--restart-delay-s",
         type=float,
@@ -105,6 +106,7 @@ def run_config_from_args(args: argparse.Namespace) -> RunConfig:
             mean_interval_s=args.chaos_mean_s,
             hard_fraction=args.chaos_hard_fraction,
             seed=args.chaos_seed,
+            max_kills=args.chaos_max_kills,
         )
     return RunConfig(
         workers=args.workers,
@@ -260,6 +262,39 @@ def cmd_gen(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_baseline(args: argparse.Namespace) -> int:
+    from .baseline import BaselineConfig, dump, format_baseline, run_baseline
+
+    chaos = None
+    if args.chaos_mean_s is not None:
+        chaos = ChaosConfig(
+            mean_interval_s=args.chaos_mean_s,
+            hard_fraction=args.chaos_hard_fraction,
+            seed=args.chaos_seed,
+            max_kills=args.chaos_max_kills,
+        )
+    cfg = BaselineConfig(
+        backend=backend_from_args(args),
+        batch_size=args.batch_size,
+        chaos=chaos,
+        restart_delay_s=args.restart_delay_s,
+        timeout_s=args.timeout_s,
+        price_per_gpu_hour=args.price_per_gpu_hour,
+        verbose=args.verbose,
+    )
+    result = run_baseline(Path(args.requests), Path(args.out), cfg)
+    print(dump(result) if args.json else format_baseline(result))
+    return 0 if result.finished else 3
+
+
+def cmd_baseline_attempt(args: argparse.Namespace) -> int:
+    from .baseline import run_attempt
+
+    n = run_attempt(Path(args.requests), Path(args.out), backend_from_args(args), args.batch_size)
+    print(f"wrote {n} results to {args.out}", file=sys.stderr)
+    return 0
+
+
 # ---- parser -----------------------------------------------------------------------
 
 
@@ -315,6 +350,32 @@ def build_parser() -> argparse.ArgumentParser:
     add_worker_args(p)
     add_backend_args(p)
     p.set_defaults(func=cmd_worker)
+
+    p = sub.add_parser(
+        "baseline",
+        help="the naive approach for comparison: one process, restart from scratch after a kill",
+    )
+    p.add_argument("requests")
+    p.add_argument("--out", required=True, help="results file to write when an attempt finishes")
+    p.add_argument("--chaos-mean-s", type=float)
+    p.add_argument("--chaos-hard-fraction", type=float, default=0.5)
+    p.add_argument("--chaos-seed", type=int, default=0)
+    p.add_argument("--chaos-max-kills", type=int)
+    p.add_argument("--restart-delay-s", type=float, default=0.0)
+    p.add_argument("--price-per-gpu-hour", type=float, default=2.0)
+    p.add_argument("--timeout-s", type=float)
+    p.add_argument("--verbose", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--batch-size", type=int, default=16)
+    add_backend_args(p)
+    p.set_defaults(func=cmd_baseline)
+
+    p = sub.add_parser("baseline-attempt", help="one baseline attempt (started by baseline)")
+    p.add_argument("requests")
+    p.add_argument("--out", required=True)
+    p.add_argument("--batch-size", type=int, default=16)
+    add_backend_args(p)
+    p.set_defaults(func=cmd_baseline_attempt)
 
     p = sub.add_parser("gen", help="write a synthetic request file")
     p.add_argument("--count", type=int, default=1000)

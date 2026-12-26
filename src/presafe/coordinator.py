@@ -62,6 +62,7 @@ class RunConfig:
                 "mean_interval_s": self.chaos.mean_interval_s,
                 "hard_fraction": self.chaos.hard_fraction,
                 "seed": self.chaos.seed,
+                "max_kills": self.chaos.max_kills,
             }
         return d
 

@@ -22,6 +22,7 @@ class ChaosConfig:
     hard_fraction: float = 0.5
     seed: int = 0
     min_interval_s: float = 0.0
+    max_kills: int | None = None  # stop injecting after this many kills
 
     def __post_init__(self) -> None:
         if self.mean_interval_s <= 0:
@@ -36,6 +37,7 @@ class ChaosSchedule:
     def __init__(self, config: ChaosConfig, start: float) -> None:
         self.config = config
         self.rng = random.Random(config.seed)
+        self.kills = 0
         self.next_at = start + self._gap()
 
     def _gap(self) -> float:
@@ -44,11 +46,14 @@ class ChaosSchedule:
         )
 
     def due(self, now: float) -> bool:
+        if self.config.max_kills is not None and self.kills >= self.config.max_kills:
+            return False
         return now >= self.next_at
 
     def draw(self, now: float, candidates: list[str]) -> tuple[str, bool]:
         """Pick the worker to kill and whether the kill is hard; advance the schedule."""
         victim = self.rng.choice(candidates)
         hard = self.rng.random() < self.config.hard_fraction
+        self.kills += 1
         self.next_at = now + self._gap()
         return victim, hard
