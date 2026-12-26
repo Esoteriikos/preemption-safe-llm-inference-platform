@@ -114,7 +114,9 @@ def test_store_many_writers_small(tmp_path):
 def test_store_many_writers_big(tmp_path):
     out = {}
     for writers in (1, 4, 16, 64):
-        r = store_throughput(tmp_path / str(writers), n=20000, writers=writers, batch=16)
+        d = tmp_path / str(writers)
+        d.mkdir()
+        r = store_throughput(d, n=20000, writers=writers, batch=16)
         out[str(writers)] = r
     report("store_throughput", out)
     assert all(r["commits_per_s"] > 100 for r in out.values()), out
@@ -164,7 +166,7 @@ def test_eight_workers_under_kills(tmp_path):
 
 @pytest.mark.slow
 def test_thirty_two_workers_under_kills(tmp_path):
-    r = run_many_workers(tmp_path, n=6000, workers=32)
+    r = run_many_workers(tmp_path, n=40000, workers=32)
     report("many_workers", r)
     assert r["workers_total"] >= 32
 
