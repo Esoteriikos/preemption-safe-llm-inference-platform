@@ -17,7 +17,7 @@ from __future__ import annotations
 import html
 import json
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from .store import Store
@@ -57,6 +57,7 @@ class Status:
     kills_soft: int
     kills_hard: int
     worker_restarts: int
+    pools: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -77,14 +78,32 @@ def compute_status(store: Store, price_per_gpu_hour: float, now: float | None = 
     billed = 0.0
     startup = 0.0
     alive = 0
+    cost = 0.0
+    pool_cost: dict[str, float] = {}
     for w in workers:
         exited = w["exited_at"]
         stop = exited if exited is not None else now
-        billed += max(0.0, stop - w["started_at"])
+        life = max(0.0, stop - w["started_at"])
+        billed += life
+        price = w.get("price")
+        worker_cost = life / 3600.0 * (price if price is not None else price_per_gpu_hour)
+        cost += worker_cost
+        pool_cost[w.get("pool") or "default"] = (
+            pool_cost.get(w.get("pool") or "default", 0.0) + worker_cost
+        )
         ready = w["ready_at"]
         startup += max(0.0, (ready if ready is not None else stop) - w["started_at"])
         if exited is None:
             alive += 1
+    pools = store.pool_stats(now)
+    for name, st in pools.items():
+        st["cost"] = pool_cost.get(name, 0.0)
+        st["rate"] = st["done"] / st["billed_s"] if st["billed_s"] > 0 else 0.0
+        st["wasted_fraction"] = (
+            max(0.0, st["billed_s"] - st["useful_s"]) / st["billed_s"]
+            if st["billed_s"] > 0
+            else 0.0
+        )
 
     useful = float(stats["compute_s"])
     rejected_s = store.discarded_compute_s()
@@ -96,12 +115,16 @@ def compute_status(store: Store, price_per_gpu_hour: float, now: float | None = 
     remaining = counts.total - counts.done
     rate_for_eta = recent if recent > 0 else throughput
     eta = None if counts.finished else (remaining / rate_for_eta if rate_for_eta > 0 else None)
-    cost = billed / 3600.0 * price_per_gpu_hour
     est_total = None
     if counts.finished:
         est_total = cost
     elif eta is not None:
-        est_total = cost + eta * max(alive, 1) / 3600.0 * price_per_gpu_hour
+        hourly = sum(
+            (w.get("price") if w.get("price") is not None else price_per_gpu_hour)
+            for w in workers
+            if w["exited_at"] is None
+        )
+        est_total = cost + eta * (hourly if hourly > 0 else price_per_gpu_hour) / 3600.0
 
     return Status(
         total=counts.total,
@@ -134,6 +157,7 @@ def compute_status(store: Store, price_per_gpu_hour: float, now: float | None = 
         kills_soft=events.get("kill_soft", 0),
         kills_hard=events.get("kill_hard", 0),
         worker_restarts=events.get("worker_restart", 0),
+        pools=pools,
     )
 
 
@@ -169,13 +193,21 @@ def format_status(st: Status, name: str = "") -> str:
         f"  of which startup {_fmt_s(st.startup_s)}, rejected results {_fmt_s(st.rejected_s)}",
         f"  recovery   leases reclaimed {st.leases_reclaimed}  released {st.leases_released}"
         f"  results rejected {st.results_rejected}  retried {st.retried_results}",
-        f"  cost       ${st.cost:.4f} so far at ${st.price_per_gpu_hour:.2f}/GPU-hour"
+        f"  cost       ${st.cost:.4f} so far"
         + (
             f"  (estimated total ${st.cost_estimate_total:.4f})"
             if st.cost_estimate_total is not None and not st.finished
             else ""
         ),
     ]
+    if st.pools and (len(st.pools) > 1 or "default" not in st.pools):
+        for name, p in st.pools.items():
+            lines.append(
+                f"  pool {name:<10} workers {p['workers']:>3} alive {p['alive']:>2}"
+                f"  billed {_fmt_s(p['billed_s']):>8}  done {p['done']:>7}"
+                f"  {p['rate']:.2f} req/s per worker  wasted {100 * p['wasted_fraction']:.0f}%"
+                f"  ${p['cost']:.4f}"
+            )
     return "\n".join(lines)
 
 

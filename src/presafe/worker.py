@@ -45,6 +45,8 @@ class Worker:
         worker_id: str | None = None,
         poll_s: float = 0.5,
         quiet: bool = False,
+        pool: str = "default",
+        price: float | None = None,
     ) -> None:
         self.job = JobDir(job)
         self.backend_config = backend
@@ -53,6 +55,8 @@ class Worker:
         self.worker_id = worker_id or new_worker_id()
         self.poll_s = poll_s
         self.quiet = quiet
+        self.pool = pool
+        self.price = price
         self.stop = threading.Event()
         self._lock = threading.Lock()
         self._current: list[Lease] = []
@@ -115,7 +119,9 @@ class Worker:
 
     def run(self) -> str:
         store = Store(self.job.state_file)
-        store.worker_started(self.worker_id, os.getpid(), self.backend_config.name)
+        store.worker_started(
+            self.worker_id, os.getpid(), self.backend_config.name, pool=self.pool, price=self.price
+        )
         backend = make_backend(self.backend_config)
         renewer = threading.Thread(target=self._renewal_loop, name="lease-renewal", daemon=True)
         try:

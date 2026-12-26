@@ -23,6 +23,7 @@ from .job import (
     read_requests,
     write_jsonl,
 )
+from .pools import PoolError, PoolEstimate, format_plan, parse_pool_spec, plan
 from .status import compute_status, format_status, render_html
 from .store import Store
 
@@ -79,6 +80,22 @@ def add_run_args(p: argparse.ArgumentParser) -> None:
         "--grace-s", type=float, default=5.0, help="seconds between a soft kill and the hard kill"
     )
     g.add_argument("--price-per-gpu-hour", type=float, default=2.0, help="for the cost view")
+    g.add_argument(
+        "--pool",
+        action="append",
+        default=[],
+        metavar="SPEC",
+        help="a worker pool, repeatable: NAME:workers=N,price=P,max_workers=M,chaos_mean_s=S,"
+        "rate=R,waste=W,model=...,backend=...,opt.KEY=VALUE; without --pool one pool is"
+        " made from --workers, --price-per-gpu-hour and the backend options",
+    )
+    g.add_argument(
+        "--deadline-s",
+        type=float,
+        help="finish within this many seconds: pool sizes are re-planned from measured"
+        " throughput every --replan-s seconds",
+    )
+    g.add_argument("--replan-s", type=float, default=30.0)
     g.add_argument("--timeout-s", type=float, help="give up after this many seconds")
     g.add_argument("--verbose", action="store_true", help="show worker and coordinator logs")
     g.add_argument("--json", action="store_true", help="print the summary as JSON")
@@ -94,6 +111,16 @@ def backend_from_args(args: argparse.Namespace) -> BackendConfig:
     return BackendConfig(name=args.backend, model=args.model, extra=extra)
 
 
+def pools_from_args(args: argparse.Namespace, backend: BackendConfig) -> list:
+    try:
+        return [
+            parse_pool_spec(spec, backend, args.price_per_gpu_hour, args.chaos_seed)
+            for spec in args.pool
+        ]
+    except PoolError as exc:
+        raise JobError(str(exc)) from None
+
+
 def run_config_from_args(args: argparse.Namespace) -> RunConfig:
     chaos = None
     if args.chaos_mean_s is not None:
@@ -103,9 +130,13 @@ def run_config_from_args(args: argparse.Namespace) -> RunConfig:
             seed=args.chaos_seed,
             max_kills=args.chaos_max_kills,
         )
+    backend = backend_from_args(args)
     return RunConfig(
         workers=args.workers,
-        backend=backend_from_args(args),
+        backend=backend,
+        pools=pools_from_args(args, backend),
+        deadline_s=args.deadline_s,
+        replan_s=args.replan_s,
         batch_size=args.batch_size,
         lease_s=args.lease_s,
         chaos=chaos,
@@ -235,6 +266,8 @@ def cmd_worker(args: argparse.Namespace) -> int:
         lease_s=args.lease_s,
         worker_id=args.worker_id,
         quiet=args.quiet,
+        pool=args.pool,
+        price=args.price_per_gpu_hour,
     )
     worker.install_signal_handlers()
     reason = worker.run()
@@ -278,6 +311,56 @@ def cmd_gen(args: argparse.Namespace) -> int:
     n = write_jsonl(Path(args.out), lines)
     print(f"wrote {n} requests to {args.out}")
     return 0
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    """Offline planning from pool priors, or from a job's measured pool statistics."""
+    backend = backend_from_args(args)
+    pools = pools_from_args(args, backend)
+    if not pools:
+        raise JobError("plan needs at least one --pool with rate=... (and optionally waste=...)")
+    remaining = args.remaining
+    measured: dict = {}
+    if args.job:
+        job = JobDir(Path(args.job))
+        job.read_meta()
+        with Store(job.state_file) as store:
+            c = store.counts()
+            remaining = c.total - c.done if remaining is None else remaining
+            measured = store.pool_stats()
+    if remaining is None:
+        raise JobError("plan needs --remaining N or --job DIR")
+    ests = []
+    for p in pools:
+        st = measured.get(p.name)
+        running = (st["billed_s"] - st["startup_s"] * st["workers"]) if st else 0.0
+        if st and st["done"] >= 8 and running > 0:
+            rate, waste = st["done"] / running, 0.0
+        elif p.rate_prior is not None:
+            rate, waste = p.rate_prior, p.waste_prior
+        else:
+            raise JobError(f"pool {p.name}: no measurements and no rate= prior")
+        startup = p.startup_prior_s
+        if st and st.get("startup_ready_s") is not None:
+            startup = st["startup_ready_s"]
+        ests.append(
+            PoolEstimate(
+                p.name,
+                p.price_per_gpu_hour,
+                p.max_workers or 0,
+                rate,
+                waste,
+                0,
+                startup,
+                current=st["alive"] if st else 0,
+            )
+        )
+    result = plan(remaining, args.deadline_s, ests)
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=1))
+    else:
+        print(format_plan(result, ests))
+    return 0 if result.deadline_met else 3
 
 
 def cmd_baseline(args: argparse.Namespace) -> int:
@@ -366,10 +449,25 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("worker", help="run one worker process (the coordinator starts these)")
     p.add_argument("--job", required=True)
     p.add_argument("--worker-id")
+    p.add_argument("--pool", default="default")
+    p.add_argument("--price-per-gpu-hour", type=float)
     p.add_argument("--quiet", action="store_true")
     add_worker_args(p)
     add_backend_args(p)
     p.set_defaults(func=cmd_worker)
+
+    p = sub.add_parser(
+        "plan", help="how many workers of each pool finish by a deadline at the lowest cost"
+    )
+    p.add_argument("--job", help="read remaining requests and measured pool rates from a job")
+    p.add_argument("--remaining", type=int, help="requests left (instead of --job)")
+    p.add_argument("--deadline-s", type=float, help="seconds from now; none means cheapest")
+    p.add_argument("--pool", action="append", default=[], metavar="SPEC", required=True)
+    p.add_argument("--price-per-gpu-hour", type=float, default=2.0)
+    p.add_argument("--chaos-seed", type=int, default=0)
+    p.add_argument("--json", action="store_true")
+    add_backend_args(p)
+    p.set_defaults(func=cmd_plan)
 
     p = sub.add_parser(
         "baseline",
