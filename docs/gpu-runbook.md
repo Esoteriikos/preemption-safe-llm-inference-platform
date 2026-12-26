@@ -99,6 +99,25 @@ uv run python scripts/kv_tiers.py --model Qwen/Qwen2.5-7B-Instruct --requests 20
 
 The script runs the prefix-grouped job three times with one hard kill of the worker in each, with no offloading, with the CPU tier, and with the CPU and disk tiers, and prints the rows. "Prefill s saved after restart" is the drop in the first batch's time after the kill against the GPU-only row.
 
+## 8. Fair shares and budgets
+
+Fills: README, "Fair shares and budgets across jobs". One GPU shared by the fleet's workers (`gpu_memory_utilization` split accordingly), or one GPU per worker with `--backend vllm-server`. About 1 hour.
+
+```
+uv run presafe gen --count 2000 --out ann.jsonl --seed 1
+uv run presafe gen --count 2000 --out bob.jsonl --seed 2
+uv run presafe submit ann.jsonl --job jobs/ann3 --owner ann --weight 3
+uv run presafe submit bob.jsonl --job jobs/bob1 --owner bob --weight 1
+uv run presafe fleet --job jobs/ann3 --job jobs/bob1 --workers 4 --model Qwen/Qwen2.5-7B-Instruct \
+    --backend-opt gpu_memory_utilization=0.22 --json > results/fleet_weights.json
+uv run presafe submit ann.jsonl --job jobs/ann_capped --owner ann --budget-usd 2
+uv run presafe submit bob.jsonl --job jobs/bob_free --owner bob
+uv run presafe fleet --job jobs/ann_capped --job jobs/bob_free --workers 2 --model Qwen/Qwen2.5-7B-Instruct \
+    --backend-opt gpu_memory_utilization=0.45 --json > results/fleet_budget.json
+```
+
+Row: from `history`, the two jobs' `spent_usd` at the last entry where both `done` values are below their totals (the share while both ran); from `jobs`, `spent_usd`, `budget_usd`, `finished` and `budget_exhausted`.
+
 ## After the runs
 
 Commit the JSON files under `results/`, the README rows and the matching section of `docs/writeup.md` in one `docs/` PR.

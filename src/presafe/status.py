@@ -173,7 +173,7 @@ def _fmt_s(seconds: float | None) -> str:
     return f"{h}h{m:02d}m"
 
 
-def format_status(st: Status, name: str = "") -> str:
+def format_status(st: Status, name: str = "", meta: dict[str, Any] | None = None) -> str:
     pct = 100.0 * st.done / st.total if st.total else 0.0
     bar_w = 30
     filled = int(bar_w * st.done / st.total) if st.total else 0
@@ -200,6 +200,16 @@ def format_status(st: Status, name: str = "") -> str:
             else ""
         ),
     ]
+    if meta and (meta.get("owner") or meta.get("budget_usd") is not None):
+        budget = meta.get("budget_usd")
+        lines.append(
+            f"  owner      {meta.get('owner') or '-'}  weight {meta.get('weight', 1.0):g}"
+            + (
+                f"  budget ${budget:.2f} ({100 * st.cost / budget:.0f}% spent)"
+                if budget
+                else ("  budget $0.00" if budget is not None else "")
+            )
+        )
     if st.pools and (len(st.pools) > 1 or "default" not in st.pools):
         for name, p in st.pools.items():
             lines.append(

@@ -55,7 +55,15 @@ uv run presafe run --job jobs/demo --requests requests.jsonl --workers 4 \
 
 Workers on several machines can share one job: put the job directory on storage they all see and start `presafe worker --job <dir> --model ...` on each; the coordinator is only needed for restarts and chaos.
 
-Commands: `submit` (create a job without running it), `run`, `resume`, `status`, `results`, `worker`, `gen` (write a request file), `baseline` (the plain batch run used for comparison). `presafe <command> --help` lists the options.
+Several jobs from several people can share one set of GPUs. Each job carries an owner, a fair-share weight and an optional budget, and `fleet` keeps the workers split by weight and stops a job's workers when its spend reaches its budget:
+
+```
+uv run presafe submit ann.jsonl --job jobs/ann --owner ann --weight 3 --budget-usd 40
+uv run presafe submit bob.jsonl --job jobs/bob --owner bob --weight 1
+uv run presafe fleet --job jobs/ann --job jobs/bob --workers 4 --model Qwen/Qwen2.5-7B-Instruct
+```
+
+Commands: `submit` (create a job without running it), `run`, `resume`, `status`, `results`, `worker`, `fleet` (several jobs on one set of workers), `plan` (pool sizes for a deadline), `simulate` (time and cost under a kill schedule), `trace` (record a run's kills), `snapshot` (serialize a model for fast cold starts), `gen` (write a request file), `baseline` (the plain batch run used for comparison). `presafe <command> --help` lists the options.
 
 **File formats.** A request line is `{"id": "r1", "prompt": "...", "max_tokens": 128}` plus any of `temperature`, `top_p`, `seed`, `stop`, which go to the sampler unchanged. A result line is `{"id", "text", "tokens", "finish_reason", "worker_id", "attempt", "compute_s"}`. Ids must be unique; results come out in request order.
 
@@ -183,6 +191,28 @@ uv run python scripts/simulate_sweep.py --out results/simulator_sweep.json
 
 The simulator is checked against runs of the real worker processes in `tests/test_simulate.py`. `presafe trace --job DIR --out kills.csv` writes the kills a real run saw, and `--chaos-trace kills.csv` replays them in a run or a prediction, so a job can be rehearsed on the exact preemptions a provider delivered.
 
+### Fair shares and budgets across jobs
+
+| jobs (owner, weight, budget) | workers | worker time share while both ran | spend at stop vs budget | finished | hardware | commit |
+|---|---|---|---|---|---|---|
+| ann 3 / bob 1, no budgets | 4 | | | | | |
+| ann 1 / bob 1, ann budget $2 | 2 | | | | | |
+
+```
+uv run presafe gen --count 2000 --out ann.jsonl --seed 1
+uv run presafe gen --count 2000 --out bob.jsonl --seed 2
+uv run presafe submit ann.jsonl --job jobs/ann3 --owner ann --weight 3
+uv run presafe submit bob.jsonl --job jobs/bob1 --owner bob --weight 1
+uv run presafe fleet --job jobs/ann3 --job jobs/bob1 --workers 4 --model Qwen/Qwen2.5-7B-Instruct \
+    --backend-opt gpu_memory_utilization=0.22 --json > results/fleet_weights.json
+uv run presafe submit ann.jsonl --job jobs/ann_capped --owner ann --budget-usd 2
+uv run presafe submit bob.jsonl --job jobs/bob_free --owner bob
+uv run presafe fleet --job jobs/ann_capped --job jobs/bob_free --workers 2 --model Qwen/Qwen2.5-7B-Instruct \
+    --backend-opt gpu_memory_utilization=0.45 --json > results/fleet_budget.json
+```
+
+The share column is each job's `spent_usd` at the last `history` entry where both jobs still had work; the budget row reports `spent_usd` against `budget_usd` for the capped job and the free job's `finished`. The same two scenarios run in CI on every push with the test engine (`tests/test_fleet.py`): three-to-one worker time at weights 3 and 1, and a capped job stopped within one tick and one grace period of its budget while the other job finishes.
+
 ## Design
 
 **The hard problem** is what to save, and how often, so that checkpointing costs less than the work it protects. The checkpoint unit here is one finished request, and the two knobs are batch size (how much decode work is in flight and lost on a hard kill) and lease length (how long a dead worker's requests stay stuck before another worker may take them). The policy sweep above measures both, and the KV cache tiers below carry the prefill work of a killed worker over to its replacement.
@@ -202,6 +232,8 @@ The simulator is checked against runs of the real worker processes in `tests/tes
 **KV cache across GPU, CPU memory and disk.** With `--backend-opt kv_cache=lmcache`, workers start vLLM with the LMCache connector (`KVTransferConfig(kv_connector="LMCacheConnectorV1", kv_role="kv_both")`): KV blocks evicted from GPU memory go to a CPU tier (`kv_cpu_gb`) and, with `kv_disk=DIR`, to a disk tier that outlives the worker process. Together with prefix grouping this means the shared prefix of a group is prefilled once per machine, not once per worker lifetime: a replacement worker after a kill finds the prefix blocks on disk. Rejected: saving partial decode state per request in the SQLite store, because the KV tensors of one sequence run to hundreds of megabytes and the engine already owns a cache hierarchy built for exactly this.
 
 **Interruptions are replayable and predictable.** Kills come from a seeded Poisson schedule, or from a trace (`t_s,kind,pool` CSV) recorded from a real run with `presafe trace` or taken from a provider's preemption log. The same schedule drives `presafe simulate`, a discrete-event model of workers, batches, leases, renewals, kills, expiries and restarts with the real coordinator's kill generator, which predicts finish time, wasted GPU time and cost for the platform and for the restart-from-scratch baseline before a GPU hour is spent. Rejected: a closed-form expected-waste formula, because lease expiry, grace periods and replacement startup interact with where in a batch a kill lands; the event model gets those for free and is checked against real runs.
+
+**Fair shares and budgets.** `presafe fleet` runs several jobs on one set of workers. Every tick it reads each job's progress and spend from its own state file and sets how many workers each job's coordinator should hold: weighted water-filling splits the fleet in proportion to weight among jobs that still have work and budget, a job that needs fewer workers than its share hands the rest on, and rounding to whole workers goes to the job that has had the least worker time per unit of weight so far, so shares even out over a run. A job whose spend reaches its budget gets no new workers and its running ones are stopped with a preemption notice, so every result they committed stays; raising the budget and `resume` continues it. Rejected: a global priority queue of requests across jobs, because a worker's prefix cache and group affinity belong to one job, and because budgets are per job, not per request. Rejected: preempting workers to re-balance on every tick, because a worker switch costs a model load; shares move only when a job finishes, runs out of budget, or runs low on work.
 
 **Backends.** `vllm` runs `vllm.LLM` in the worker process; `vllm-server` sends each request of a batch to an OpenAI-compatible endpoint and lets the server batch. Both implement one small interface (load, generate with a stop check, per-result compute attribution), and a deployment can supply its own engine as `module:Class`. The queue, lease, checkpoint and chaos logic is tested with a deterministic test double under `tests/` that reproduces the shape of GPU decoding: fixed wall time per step for the whole batch.
 
