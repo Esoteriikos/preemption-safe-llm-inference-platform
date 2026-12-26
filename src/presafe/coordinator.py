@@ -53,6 +53,7 @@ class RunConfig:
     replan_s: float = 30.0
     chaos_trace: list[TraceKill] = field(default_factory=list)
     chaos_seed: int = 0
+    max_batch_s: float | None = None
 
     def effective_pools(self) -> list[PoolConfig]:
         if self.pools:
@@ -156,6 +157,8 @@ def worker_command(job: Path, worker_id: str, cfg: RunConfig, pool: PoolConfig) 
         "--price-per-gpu-hour",
         str(pool.price_per_gpu_hour),
     ]
+    if cfg.max_batch_s is not None:
+        cmd += ["--max-batch-s", str(cfg.max_batch_s)]
     cmd += pool.backend.to_args()
     if cfg.quiet_workers:
         cmd.append("--quiet")

@@ -12,6 +12,12 @@ undisturbed run byte for byte. About half the requests stop early with an
 Options (``BackendConfig.extra``): ``per_token_s`` (default 0.01),
 ``startup_s`` (default 0), ``seed`` (default 0).
 
+Failure injection: ``crash_at_batch=N`` ends the process abruptly
+(``os._exit(3)``) when its N-th batch starts, the shape of a worker crash;
+``stall_once_file=PATH`` makes the first worker to create PATH sleep
+``stall_s`` (default 5) in its first batch while ignoring the stop check,
+the shape of a hung engine whose leases must expire.
+
 Prefix cache: ``prefill_block_s`` (default 0) is the time to prefill one
 block of ``prefill_block_chars`` (default 64) prompt characters that is not
 in this worker's cache; the cache holds ``prefill_cache_blocks`` (default
@@ -22,6 +28,7 @@ which is how an engine's prefix cache behaves.
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 from collections import OrderedDict
 from collections.abc import Iterator
@@ -88,6 +95,10 @@ class StepBackend(Backend):
         self.prefill_block_s = config.opt("prefill_block_s", 0.0)
         self.block_chars = config.opt("prefill_block_chars", 64)
         self.cache_blocks = config.opt("prefill_cache_blocks", 64)
+        self.crash_at_batch = config.opt("crash_at_batch", 0)
+        self.stall_once_file = str(config.extra.get("stall_once_file") or "")
+        self.stall_s = config.opt("stall_s", 5.0)
+        self.batches = 0
         self.cache: OrderedDict[str, None] = OrderedDict()
         self.cache_hits = 0
         self.cache_misses = 0
@@ -112,7 +123,23 @@ class StepBackend(Backend):
         if self.startup_s > 0:
             time.sleep(self.startup_s)
 
+    def _stall(self) -> None:
+        """Exactly one worker across processes wins the marker file and hangs."""
+        if not self.stall_once_file:
+            return
+        try:
+            fd = os.open(self.stall_once_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            return
+        os.close(fd)
+        time.sleep(self.stall_s)
+
     def generate(self, requests: list[Request], should_stop: StopCheck) -> Iterator[Result]:
+        self.batches += 1
+        if self.crash_at_batch and self.batches == self.crash_at_batch:
+            os._exit(3)
+        if self.batches == 1:
+            self._stall()
         plan = {r.id: planned_length(self.seed, r) for r in requests}
         produced = {r.id: 0 for r in requests}
         compute = {r.id: 0.0 for r in requests}

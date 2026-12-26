@@ -22,6 +22,7 @@ import os
 import signal
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -47,11 +48,16 @@ class Worker:
         quiet: bool = False,
         pool: str = "default",
         price: float | None = None,
+        max_batch_s: float | None = None,
     ) -> None:
         self.job = JobDir(job)
         self.backend_config = backend
         self.batch_size = max(1, batch_size)
         self.lease_s = lease_s
+        # a batch that runs longer than this stops being renewed: a hung engine must not
+        # hold its requests forever. Default 20 leases.
+        self.max_batch_s = max_batch_s if max_batch_s is not None else 20.0 * lease_s
+        self.batch_started = 0.0
         self.worker_id = worker_id or new_worker_id()
         self.poll_s = poll_s
         self.quiet = quiet
@@ -97,6 +103,13 @@ class Worker:
             while not self.stop.wait(interval):
                 with self._lock:
                     leases = list(self._current)
+                    held = time.time() - self.batch_started if leases else 0.0
+                if leases and held > self.max_batch_s:
+                    self.log(
+                        f"batch running for {held:.0f}s (> {self.max_batch_s:.0f}s);"
+                        " leaving its leases to expire"
+                    )
+                    leases = []
                 try:
                     if leases:
                         renewed = store.renew(self.worker_id, leases, self.lease_s)
@@ -146,6 +159,7 @@ class Worker:
                 self.prefer_group = max(set(groups), key=groups.count)
                 with self._lock:
                     self._current = list(leases)
+                    self.batch_started = time.time()
                 by_id = {lease.request.id: lease for lease in leases}
                 for result in backend.generate(
                     [lease.request for lease in leases], self.stop.is_set

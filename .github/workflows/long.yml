@@ -1,0 +1,43 @@
+name: long runs
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+jobs:
+  long:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --group dev --python 3.13
+      - name: Machine
+        run: |
+          mkdir -p reports
+          python3 - <<'EOF'
+          import json, platform, os, subprocess
+          info = {
+              "platform": platform.platform(),
+              "cpu": platform.processor() or platform.machine(),
+              "cpus": os.cpu_count(),
+              "runner": os.environ.get("RUNNER_NAME"),
+              "image": os.environ.get("ImageOS"),
+              "commit": subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip(),
+          }
+          json.dump(info, open("reports/machine.json", "w"), indent=1)
+          EOF
+      - name: Slow tests
+        env:
+          PRESAFE_CHAOS_REPORT: reports/chaos_10k.json
+          PRESAFE_LOAD_REPORT: reports/load.json
+        run: uv run pytest -q --runslow -m slow -p no:cacheprovider
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: long-run-reports
+          path: reports/
