@@ -1,49 +1,29 @@
 """The browser test: open the dashboard, do the main thing, check for console errors.
 
 Needs the ``browser`` dependency group and a Chromium from ``playwright install
-chromium``; skipped otherwise.
+chromium``; skipped otherwise. It opens a recorded job (``tests/recorded.py``),
+so the workers, kills and request counts it checks are fixed.
 """
-
-import json
 
 import pytest
 
-from presafe.chaos import TraceKill
 from presafe.cli import submit
-from presafe.coordinator import Coordinator, RunConfig
 from presafe.job import JobDir
 from presafe.ui import UiServer, write_snapshot
-from tests.double import double_config
+from tests.recorded import PLAN, record_job, write_requests
 
 playwright = pytest.importorskip("playwright.sync_api")
 pytestmark = pytest.mark.browser
 
 
 @pytest.fixture(scope="module")
-def job(tmp_path_factory):
+def jobs(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("browser")
-    reqs = tmp / "r.jsonl"
-    with reqs.open("w", encoding="utf-8") as fh:
-        for i in range(240):
-            fh.write(
-                json.dumps({"id": f"b{i}", "prompt": f"browser prompt {i}", "max_tokens": 12})
-                + "\n"
-            )
-    job = tmp / "job"
-    submit(reqs, job, name="browser-demo", owner="ann", budget_usd=3.0)
-    r = Coordinator(
-        job,
-        RunConfig(
-            workers=2,
-            backend=double_config(per_token_s=0.005, startup_s=0.1),
-            batch_size=16,
-            lease_s=2.0,
-            grace_s=1.0,
-            chaos_trace=[TraceKill(0.5, True), TraceKill(1.2, False)],
-        ),
-    ).run()
-    assert r.finished
-    return job
+    facts = record_job(tmp, "browser-demo", owner="ann", budget_usd=3.0)
+    reqs = tmp / "other.jsonl"
+    write_requests(reqs, 30, prefix="o")
+    submit(reqs, tmp / "other", name="other", owner="bob", weight=1.0)
+    return [JobDir(facts["job"]), JobDir(tmp / "other")]
 
 
 @pytest.fixture(scope="module")
@@ -67,8 +47,8 @@ def collect_errors(page):
     return errors
 
 
-def test_live_page_search_timeline_and_no_console_errors(job, browser):
-    server = UiServer([JobDir(job)], 2.0, port=0)
+def test_live_page_search_timeline_and_no_console_errors(jobs, browser):
+    server = UiServer(jobs, 2.0, port=0)
     server.start()
     try:
         page = browser.new_page(viewport={"width": 1280, "height": 900})
@@ -78,43 +58,53 @@ def test_live_page_search_timeline_and_no_console_errors(job, browser):
         assert page.locator("#title").inner_text() == "browser-demo"
         assert page.locator("#state").inner_text() == "finished"
         assert "test engine" in page.locator("#engine").inner_text()
-        # the main question: done, cost against budget, timeline of every worker with kills
-        assert "240 of 240 done" in page.locator("#progress").inner_text()
+        # the main question: done, time against the deadline, cost against the budget
+        assert "720 of 720 done" in page.locator("#progress").inner_text()
+        assert "to spare" in page.locator("#time").inner_text()
         assert "of budget spent" in page.locator("#cost").inner_text()
+        # the timeline shows every worker, with the hard and the soft kill told apart
+        assert page.locator("#timeline svg g[tabindex]").count() == len(PLAN)
         marks = page.locator("#timeline svg text.mark").all_text_contents()
-        assert "H" in marks or "S" in marks, marks
-        assert page.locator("#timeline svg g[tabindex]").count() >= 3
-        # hovering a worker shows its exact times
+        assert sorted(marks) == ["F", "F", "H", "S"], marks
         page.locator("#timeline svg g[tabindex]").first.hover()
-        assert "started" in page.locator("#detail").inner_text()
+        assert "hard kill" in page.locator("#detail").inner_text()
+        # both jobs sharing the fleet, with owner and weight
+        rows = page.locator("#fleet tbody tr")
+        assert rows.count() == 2 and "ann" in rows.nth(0).inner_text()
+        assert "bob" in rows.nth(1).inner_text()
         # search narrows the request list and the link carries the view
-        page.fill("#q", "b23")
+        page.fill("#q", "r23")
         page.wait_for_function("document.querySelectorAll('#requests tbody tr').length === 11")
         assert "11 matching" in page.locator("#reqcount").inner_text()
-        assert "q=b23" in page.url or "q=b23" in page.locator("#link").get_attribute("href")
+        assert "q=r23" in page.locator("#link").get_attribute("href")
         page.select_option("#fstate", "pending")
         page.wait_for_selector("#requests .empty")
         # keyboard: the search box, then the state filter, are reachable by Tab
         page.focus("#q")
         page.keyboard.press("Tab")
         assert page.evaluate("document.activeElement.id") == "fstate"
+        # switching to the other job
+        page.locator("#fleet button[data-job='1']").click()
+        page.wait_for_function("document.getElementById('title').textContent === 'other'")
+        assert "0 of 30 done" in page.locator("#progress").inner_text()
         assert errors == [], errors
     finally:
         server.stop()
 
 
-def test_snapshot_file_opens_and_filters_client_side(job, browser, tmp_path):
+def test_snapshot_file_opens_and_filters_client_side(jobs, browser, tmp_path):
     out = tmp_path / "snap.html"
-    write_snapshot([JobDir(job)], out, 2.0)
+    write_snapshot(jobs, out, 2.0)
     page = browser.new_page(viewport={"width": 390, "height": 800})  # a phone
     errors = collect_errors(page)
     page.goto(out.resolve().as_uri())
     page.wait_for_selector("#requests table")
     assert "snapshot of a recorded run" in page.locator("#source").inner_text()
-    page.fill("#q", "prompt 1")
-    page.wait_for_function("document.querySelectorAll('#requests tbody tr').length === 111")
+    page.fill("#q", "ask 29")  # 29 and 290-299; the hard-killed worker's batch covers 288-303
+    page.wait_for_function("document.querySelectorAll('#requests tbody tr').length === 11")
     page.select_option("#sort", "attempts")
-    first = page.locator("#requests tbody tr td:nth-child(4)").first.inner_text()
-    assert int(first) >= 1
+    page.wait_for_function(
+        "document.querySelector('#requests tbody tr td:nth-child(4)').textContent === '2'"
+    )
     assert page.evaluate("document.documentElement.scrollWidth <= 390 + 1")
     assert errors == [], errors

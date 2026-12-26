@@ -463,6 +463,7 @@ def cmd_fleet(args: argparse.Namespace) -> int:
         tick_s=args.tick_s,
         timeout_s=args.timeout_s,
         verbose=args.verbose,
+        deadline_s=args.deadline_s,
     )
     for j in args.job:
         if not JobDir(Path(j)).exists():
@@ -715,6 +716,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--restart-delay-s", type=float, default=0.0)
     p.add_argument("--grace-s", type=float, default=5.0)
     p.add_argument("--tick-s", type=float, default=0.5, help="how often shares are recomputed")
+    p.add_argument(
+        "--deadline-s", type=float, help="seconds the jobs should finish in; shown by status and ui"
+    )
     p.add_argument("--price-per-gpu-hour", type=float, default=2.0)
     p.add_argument("--timeout-s", type=float)
     p.add_argument("--verbose", action="store_true")

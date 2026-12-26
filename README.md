@@ -6,13 +6,13 @@ A job is a JSONL file of requests. Workers lease requests from a SQLite queue, r
 
 ## Dashboard
 
-![One screen for a 10,000-request job: progress, time, cost and budget on top; a timeline of 90 worker processes marked H for a hard kill and S for a soft kill; results per second with workers alive and expired leases under it; GPU time split into useful, startup and wasted; a searchable table of every request with its attempts and the worker that finished it.](docs/ui-chaos-10k.png)
+![One screen for the job ann in a fleet of four workers shared by three owners: 1,800 of 1,800 done, the 5 min deadline met with 3.7 min to spare, 14% of the budget spent; a timeline of its four worker processes, one marked S for a soft kill and one H for a hard kill; results per second with workers alive under it; 88.7% of billed GPU time useful; the table of the three jobs with owner, weight, share, spend and budget; a searchable table of every request with its attempts and the worker that finished it.](docs/ui-fleet.png)
 
 ```
-uv run presafe ui --job jobs/chaos --open
+uv run presafe ui --job jobs/ann --job jobs/bob --job jobs/cara --open
 ```
 
-Look at the worker timeline: every process, when it was loading the model, when it worked, and the letter that says how it ended; the kill ticks under the throughput chart line up with the dips. The picture is the recorded 10,000-request chaos run from the test suite, replayed on the deterministic test engine under `tests/` rather than on a GPU; the page says so in its header. The page updates every 2 s while a job runs, opens a finished job, lists several jobs sharing a fleet, and `presafe status --html FILE` writes the same page with the data inside it. Plain HTML, CSS and JavaScript from this package, served on 127.0.0.1, no outside requests.
+Look at the top row and the fleet table: how far the job is, how much of the deadline and the budget it has used, and what share of the workers each owner got. The picture is a recorded 3,600-request run of three jobs (weights 3, 1 and 2, each with a budget, a 5 min deadline) on four workers, with a kill every 45 s on average, half of them with notice, on the deterministic test engine under `tests/` rather than on a GPU; the page says so in its header. The page updates every 2 s while a job runs, opens a finished job, and `presafe status --html FILE` writes the same page with the data inside it. Plain HTML, CSS and JavaScript from this package, served on 127.0.0.1, no outside requests.
 
 ## Quickstart
 

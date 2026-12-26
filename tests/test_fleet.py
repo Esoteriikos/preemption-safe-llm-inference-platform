@@ -159,11 +159,15 @@ def test_fleet_command_and_status_line(tmp_path, capsys):
             "8",
             "--tick-s",
             "0.2",
+            "--deadline-s",
+            "600",
             "--json",
         ]
     )
     out = json.loads(capsys.readouterr().out)
     assert rc == 0 and out["finished"] and [j["done"] for j in out["jobs"]] == [64, 64]
+    with Store(JobDir(a).state_file) as store:
+        assert store.runs()[-1]["params"]["deadline_s"] == 600.0
     rc = main(
         [
             "fleet",
