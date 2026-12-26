@@ -168,9 +168,11 @@ def test_status_text_json_and_html(tmp_path, capsys):
         == 0
     )
     st = json.loads(capsys.readouterr().out)
-    assert st["price_per_gpu_hour"] == 3.0 and st["cost"] == pytest.approx(
-        st["billed_s"] / 3600 * 3
-    )
+    # each worker is billed at the price of the pool it ran in (2.0, the run's default);
+    # the status price only applies to workers without one
+    assert st["price_per_gpu_hour"] == 3.0
+    assert st["cost"] == pytest.approx(st["billed_s"] / 3600 * 2)
+    assert st["pools"]["default"]["done"] == 40
     assert st["wasted_s"] == pytest.approx(st["billed_s"] - st["useful_s"])
     text = html.read_text(encoding="utf-8")
     assert "<title>presafe: job</title>" in text and "finished" in text and "40 of 40 done" in text

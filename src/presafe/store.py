@@ -79,7 +79,9 @@ CREATE TABLE IF NOT EXISTS workers (
     last_seen      REAL,
     exited_at      REAL,
     exit_reason    TEXT,
-    stop_requested INTEGER NOT NULL DEFAULT 0
+    stop_requested INTEGER NOT NULL DEFAULT 0,
+    pool           TEXT NOT NULL DEFAULT 'default',
+    price          REAL
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -152,6 +154,13 @@ class Store:
         cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(requests)")}
         if "group_key" not in cols:
             self._conn.execute("ALTER TABLE requests ADD COLUMN group_key TEXT NOT NULL DEFAULT ''")
+        wcols = {r["name"] for r in self._conn.execute("PRAGMA table_info(workers)")}
+        if "pool" not in wcols:
+            self._conn.execute(
+                "ALTER TABLE workers ADD COLUMN pool TEXT NOT NULL DEFAULT 'default'"
+            )
+        if "price" not in wcols:
+            self._conn.execute("ALTER TABLE workers ADD COLUMN price REAL")
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS requests_group ON requests (group_key, state, seq)"
         )
@@ -428,18 +437,25 @@ class Store:
     # ---- workers ------------------------------------------------------------------
 
     def worker_started(
-        self, worker_id: str, pid: int, backend: str, now: float | None = None
+        self,
+        worker_id: str,
+        pid: int,
+        backend: str,
+        now: float | None = None,
+        pool: str = "default",
+        price: float | None = None,
     ) -> None:
         """Register a worker. The coordinator calls this at spawn time and the worker again
         once its interpreter is up; the earlier start wins so startup time is billed."""
         now = time.time() if now is None else now
         with self._tx() as c:
             c.execute(
-                "INSERT INTO workers (worker_id, pid, backend, started_at, last_seen)"
-                " VALUES (?, ?, ?, ?, ?) ON CONFLICT (worker_id) DO UPDATE SET"
+                "INSERT INTO workers (worker_id, pid, backend, started_at, last_seen, pool, price)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (worker_id) DO UPDATE SET"
                 " pid = excluded.pid, backend = excluded.backend, last_seen = excluded.last_seen,"
-                " started_at = MIN(started_at, excluded.started_at)",
-                (worker_id, pid, backend, now, now),
+                " started_at = MIN(started_at, excluded.started_at),"
+                " pool = excluded.pool, price = COALESCE(excluded.price, price)",
+                (worker_id, pid, backend, now, now, pool, price),
             )
 
     def worker_ready(self, worker_id: str, now: float | None = None) -> None:
@@ -476,6 +492,51 @@ class Store:
 
     def workers(self) -> list[dict[str, Any]]:
         return [dict(r) for r in self._conn.execute("SELECT * FROM workers ORDER BY started_at")]
+
+    def pool_stats(self, now: float | None = None) -> dict[str, dict[str, Any]]:
+        """Per pool: workers, alive, billed seconds, accepted results and their compute."""
+        now = time.time() if now is None else now
+        out: dict[str, dict[str, Any]] = {}
+        for w in self._conn.execute(
+            "SELECT pool, COUNT(*) AS n, SUM(exited_at IS NULL) AS alive,"
+            " SUM(COALESCE(exited_at, ?) - started_at) AS billed,"
+            " AVG(COALESCE(ready_at, exited_at, ?) - started_at) AS startup,"
+            " AVG(ready_at - started_at) AS startup_ready, SUM(ready_at IS NOT NULL) AS ready"
+            " FROM workers GROUP BY pool",
+            (now, now),
+        ):
+            out[w["pool"]] = {
+                "workers": w["n"],
+                "alive": int(w["alive"] or 0),
+                "billed_s": float(w["billed"] or 0.0),
+                "startup_s": float(w["startup"] or 0.0),
+                "startup_ready_s": None
+                if w["startup_ready"] is None
+                else float(w["startup_ready"]),
+                "ready": int(w["ready"] or 0),
+                "done": 0,
+                "useful_s": 0.0,
+            }
+        for r in self._conn.execute(
+            "SELECT w.pool, COUNT(*) AS n, SUM(r.compute_s) AS c FROM results r"
+            " JOIN workers w ON w.worker_id = r.worker_id GROUP BY w.pool"
+        ):
+            out.setdefault(
+                r["pool"],
+                {
+                    "workers": 0,
+                    "alive": 0,
+                    "billed_s": 0.0,
+                    "startup_s": 0.0,
+                    "startup_ready_s": None,
+                    "ready": 0,
+                    "done": 0,
+                    "useful_s": 0.0,
+                },
+            )
+            out[r["pool"]]["done"] = r["n"]
+            out[r["pool"]]["useful_s"] = float(r["c"] or 0.0)
+        return out
 
     # ---- events, runs, meta -------------------------------------------------------
 

@@ -57,6 +57,22 @@ uv run python scripts/prefix_grouping.py --model Qwen/Qwen2.5-7B-Instruct --requ
 
 With one worker the gain comes from prefix cache locality inside the engine (fewer evictions between batches); with `--workers 2` on two GPUs it also shows the cross-worker effect.
 
+## 5. Deadline-aware pools
+
+Fills: README, "Deadline-aware pools: spot and on-demand GPUs". Needs at least two GPUs: one or more serving as the spot pool (`vllm serve` on each) and one as the on-demand pool. About 1.5 hours for the three runs.
+
+```
+for D in none 1800 900; do
+  uv run presafe gen --count 4000 --out requests.jsonl
+  uv run presafe run --job jobs/pools_$D --requests requests.jsonl --backend vllm-server \
+      --pool "spot:workers=2,max_workers=4,price=0.6,chaos_mean_s=600,opt.url=http://spot-1:8001/v1" \
+      --pool "ondemand:workers=0,max_workers=1,price=2.4,opt.url=http://ondemand-1:8101/v1" \
+      $( [ $D = none ] || echo --deadline-s $D ) --replan-s 60 --json > results/pools_$D.json
+done
+```
+
+Row: the final counts are the last entry of `plans` in the JSON, `finished` from `wall_s`, `deadline_met` from the last plan, `wasted_fraction`, `cost`, and the number of entries in `plans` whose `changed` is not empty. Set the prices to the provider's current spot and on-demand prices for the GPU used, and `chaos_mean_s` to the observed spot lifetime (or leave kills to the provider and drop it).
+
 ## After the runs
 
 Update `PLAN.md` `## Status`: the level line and the list of open runs. Commit the three JSON files and the README rows in one `docs/` PR.

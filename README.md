@@ -120,6 +120,27 @@ uv run python scripts/prefix_grouping.py --model Qwen/Qwen2.5-7B-Instruct --requ
     --workers 1 --prefix-groups 16 --prefix-chars 2048 --out results/prefix_grouping.json
 ```
 
+### Deadline-aware pools: spot and on-demand GPUs
+
+| deadline s | spot workers (final) | on-demand workers (final) | finished s | deadline met | wasted % | cost $ | re-plans | hardware | commit |
+|---|---|---|---|---|---|---|---|---|---|
+| none | | | | | | | | | |
+| 1800 | | | | | | | | | |
+| 900 | | | | | | | | | |
+
+```
+# one vllm serve per GPU: spot GPUs on :8001-:8004, an on-demand GPU on :8101
+for D in none 1800 900; do
+  uv run presafe gen --count 4000 --out requests.jsonl
+  uv run presafe run --job jobs/pools_$D --requests requests.jsonl --backend vllm-server \
+      --pool "spot:workers=2,max_workers=4,price=0.6,chaos_mean_s=600,opt.url=http://spot-1:8001/v1" \
+      --pool "ondemand:workers=0,max_workers=1,price=2.4,opt.url=http://ondemand-1:8101/v1" \
+      $( [ $D = none ] || echo --deadline-s $D ) --replan-s 60 --json > results/pools_$D.json
+done
+```
+
+`presafe plan --job jobs/pools_900 --deadline-s 900 --pool spot:... --pool ondemand:...` prints the same decision offline from the job's measured rates.
+
 ## Design
 
 **The hard problem** is what to save, and how often, so that checkpointing costs less than the work it protects. The checkpoint unit here is one finished request, and the two knobs are batch size (how much decode work is in flight and lost on a hard kill) and lease length (how long a dead worker's requests stay stuck before another worker may take them). The policy sweep above measures both. Partial-sequence checkpoints and KV cache tiers are the next step and are listed in `PLAN.md`.
@@ -131,6 +152,8 @@ uv run python scripts/prefix_grouping.py --model Qwen/Qwen2.5-7B-Instruct --requ
 **Preemption notice vs. hard kill.** A soft kill sends SIGTERM (CTRL_BREAK on Windows) and sets a stop flag in the state file; the worker stops at the next decode boundary, commits finished sequences, releases unfinished leases at once, and exits. A hard kill is `SIGKILL`/`TerminateProcess`; the leases expire and get reclaimed. Both paths run in CI on Linux and Windows.
 
 **Requests that share a prompt prefix go to the same worker.** At submit time every request gets a group key (`--group-by prefix:N`, the first N prompt characters; `field:NAME`; or `none`). A worker's lease asks first for the group it just worked on, then for the group with the most work left, then for anything in file order. So a shared system prompt stays on one worker in runs of batches and vLLM's prefix cache (on by default) serves it, instead of every worker paying the prefill for every prefix and evicting each other's blocks. Results are still exported in file order. Rejected: sorting the whole file by prefix at submit time, because a long run of one group would leave other workers idle at the end and would break the one-group-per-worker affinity anyway once leases interleave.
+
+**Cheap or fast GPUs, chosen against a deadline.** A run can have several worker pools (`--pool NAME:workers=N,price=P,max_workers=M,chaos_mean_s=S,opt.url=...`), for example spot GPUs that are cheap and taken away often, and on-demand GPUs that are not. With `--deadline-s`, the coordinator re-plans the pool sizes every `--replan-s` seconds: for every combination of counts within each pool's maximum it computes the expected finish time from the measured results per running worker-second of that pool, and the cost as price times running time plus the startup of every worker it would have to add (running workers have paid theirs). It picks the cheapest plan that meets the deadline, or the fastest if none does, and spawns or stops workers to match. Until a pool has produced enough results its `rate=` prior is used; a pool with neither is left at its configured size. Rejected: a closed-form split by price ratio, because pool maxima, integer counts and startup make the cheapest plan a corner that the search finds directly and a formula misses. Rejected: re-planning on every result, because a plan that flips pools pays a model load each time; the sunk-startup rule and a fixed interval keep it steady.
 
 **Backends.** `vllm` runs `vllm.LLM` in the worker process; `vllm-server` sends each request of a batch to an OpenAI-compatible endpoint and lets the server batch. Both implement one small interface (load, generate with a stop check, per-result compute attribution), and a deployment can supply its own engine as `module:Class`. The queue, lease, checkpoint and chaos logic is tested with a deterministic test double under `tests/` that reproduces the shape of GPU decoding: fixed wall time per step for the whole batch.
 
