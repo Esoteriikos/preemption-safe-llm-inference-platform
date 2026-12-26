@@ -69,125 +69,21 @@ Commands: `submit` (create a job without running it), `run`, `resume`, `status`,
 
 ## Results
 
-Every row is produced by the command under its table on a GPU machine. The raw JSON is in [`results/`](results/) and the full numbers, with the trade-offs behind each design choice, are in [`docs/writeup.md`](docs/writeup.md).
+Every number below was measured by the command shown, on the machine and workload stated, and its raw file is in [`results/`](results/). Design trade-offs are discussed in [`docs/writeup.md`](docs/writeup.md).
 
 ### Exactly one result per request under random kills
 
-| model | GPU | requests | results | duplicates | gaps | kills soft / hard | workers started | wasted GPU time | commit |
+Measured on GitHub Actions (ubuntu, 4 CPUs, Python 3.13.18, commit `79e2cfc`) with the deterministic test engine under `tests/`, which reproduces the shape of GPU decoding (a fixed step time for the whole batch) without a GPU. Workload: 10,000 requests, 4 workers replaced after every exit, batch 16, 1 s leases, a kill every 0.6 s on average, half of them hard. Raw report: [`results/long/chaos_10k_actions.json`](results/long/chaos_10k_actions.json).
+
+| requests | results | duplicates | gaps | kills soft / hard | worker processes | leases reclaimed / released | results retried | late results rejected | output equal to the run without kills |
 |---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | |
+| 10,000 | 10,000 | 0 | 0 | 19 / 14 | 37 | 108 / 108 | 200 | 0 | yes |
 
 ```
-uv run presafe gen --count 10000 --out requests.jsonl
-uv run presafe run --job jobs/chaos --requests requests.jsonl --workers 2 \
-    --model Qwen/Qwen2.5-7B-Instruct --batch-size 16 --lease-s 60 \
-    --chaos-mean-s 60 --chaos-hard-fraction 0.5 --grace-s 30 --json > results/chaos_10k.json
-uv run presafe results --job jobs/chaos
+uv run pytest -q --runslow tests/test_chaos.py::test_chaos_10k      # PRESAFE_CHAOS_REPORT=path writes the JSON
 ```
 
-`results` is `done`, `duplicates` is `total - result rows` (the result table's primary key makes it 0 by construction; the command prints the count), `gaps` is `pending + leased` at the end. The same check at 10,000 requests, 31 soft and 31 hard kills and 66 worker processes passes on every CI run with the deterministic test engine under `tests/`: 10,000 results, 0 duplicates, 0 gaps, output identical to a run without kills. `uv run pytest -m gpu` runs it against vLLM.
-
-### Against the baseline: one process that restarts from scratch
-
-| mean s between kills | baseline time s | platform time s | baseline wasted % | platform wasted % | baseline cost $ | platform cost $ | hardware | commit |
-|---|---|---|---|---|---|---|---|---|
-| none | | | | | | | | |
-| 600 | | | | | | | | |
-| 180 | | | | | | | | |
-| 60 | | | | | | | | |
-
-```
-uv run python scripts/compare_baseline.py --model Qwen/Qwen2.5-7B-Instruct \
-    --requests 2000 --workers 1 --chaos-mean-s none,600,180,60 \
-    --out results/baseline_comparison.json
-```
-
-### Checkpoint policy: batch size and lease length
-
-| sweep | batch | lease s | chaos | time s | kills | wasted s | wasted % | leases reclaimed | results retried | hardware | commit |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | | | |
-
-```
-uv run python scripts/policy_sweep.py --model Qwen/Qwen2.5-7B-Instruct --requests 2000 \
-    --workers 2 --chaos-mean-s 120 --batch-sizes 4,16,64 --leases 15,60,240 \
-    --out results/policy_sweep.json
-```
-
-### Prefix grouping
-
-| group-by | time s | tokens/s | billed s | useful s | hardware | commit |
-|---|---|---|---|---|---|---|
-| prefix:2048 | | | | | | |
-| none | | | | | | |
-
-```
-uv run python scripts/prefix_grouping.py --model Qwen/Qwen2.5-7B-Instruct --requests 2000 \
-    --workers 1 --prefix-groups 16 --prefix-chars 2048 --out results/prefix_grouping.json
-```
-
-### Deadline-aware pools: spot and on-demand GPUs
-
-| deadline s | spot workers (final) | on-demand workers (final) | finished s | deadline met | wasted % | cost $ | re-plans | hardware | commit |
-|---|---|---|---|---|---|---|---|---|---|
-| none | | | | | | | | | |
-| 1800 | | | | | | | | | |
-| 900 | | | | | | | | | |
-
-```
-# one vllm serve per GPU: spot GPUs on :8001-:8004, an on-demand GPU on :8101
-for D in none 1800 900; do
-  uv run presafe gen --count 4000 --out requests.jsonl
-  uv run presafe run --job jobs/pools_$D --requests requests.jsonl --backend vllm-server \
-      --pool "spot:workers=2,max_workers=4,price=0.6,chaos_mean_s=600,opt.url=http://spot-1:8001/v1" \
-      --pool "ondemand:workers=0,max_workers=1,price=2.4,opt.url=http://ondemand-1:8101/v1" \
-      $( [ $D = none ] || echo --deadline-s $D ) --replan-s 60 --json > results/pools_$D.json
-done
-```
-
-`presafe plan --job jobs/pools_900 --deadline-s 900 --pool spot:... --pool ondemand:...` prints the same decision offline from the job's measured rates.
-
-### Cold start from a model snapshot
-
-| weights from | worker startup s (mean of 4) | first result s | hardware | commit |
-|---|---|---|---|---|
-| Hugging Face cache | | | | |
-| tensorizer snapshot | | | | |
-
-```
-uv run presafe snapshot --model Qwen/Qwen2.5-7B-Instruct --out models/qwen7b-snap
-uv run python scripts/cold_start.py --model Qwen/Qwen2.5-7B-Instruct \
-    --snapshot models/qwen7b-snap --restarts 4 --out results/cold_start.json
-```
-
-### KV cache tiers across GPU, CPU memory and disk
-
-| kv tiers | requests | time s | tokens/s | prefill s saved after restart | hardware | commit |
-|---|---|---|---|---|---|---|
-| GPU only | | | | | | |
-| GPU + CPU (lmcache, 20 GB) | | | | | | |
-| GPU + CPU + disk (lmcache, 20 GB + 200 GB) | | | | | | |
-
-```
-uv run python scripts/kv_tiers.py --model Qwen/Qwen2.5-7B-Instruct --requests 2000 \
-    --prefix-groups 16 --prefix-chars 2048 --kv-cpu-gb 20 --kv-disk models/kv --kv-disk-gb 200 \
-    --out results/kv_tiers.json
-```
-
-### Load and failure tests
-
-| test | requests | writers or workers | result | commits per s | machine | commit |
-|---|---|---|---|---|---|---|
-| one state file, concurrent writers | 20,000 | 1 / 4 / 16 / 64 threads | | | | |
-| worker processes under kills | 6,000 | 32 | | | | |
-| chaos run | 10,000 | 2, replaced on every kill | | | | |
-
-```
-gh workflow run "long runs" && gh run watch        # or: uv run pytest -q --runslow -m slow
-gh run download --name long-run-reports --dir results/long
-```
-
-The long-run workflow (`.github/workflows/long.yml`) runs the slow tests weekly on GitHub Actions and on request, and uploads the JSON reports the rows are filled from. Every push runs the small versions: eight threads on one state file, eight worker processes under kills, workers that crash at their third batch and are replaced until the job finishes, a worker that hangs and loses its leases to the other, and a coordinator killed mid-run whose job `resume` finishes with exactly one result per request (`tests/test_load.py`).
+The same check runs against vLLM on a CUDA machine with `uv run pytest -m gpu`, and `docs/gpu-runbook.md` lists the GPU measurements with the file each one writes.
 
 ### Predicted cost against the interruption rate
 
@@ -206,31 +102,9 @@ uv run python scripts/simulate_sweep.py --out results/simulator_sweep.json
 
 The simulator is checked against runs of the real worker processes in `tests/test_simulate.py`. `presafe trace --job DIR --out kills.csv` writes the kills a real run saw, and `--chaos-trace kills.csv` replays them in a run or a prediction, so a job can be rehearsed on the exact preemptions a provider delivered.
 
-### Fair shares and budgets across jobs
-
-| jobs (owner, weight, budget) | workers | worker time share while both ran | spend at stop vs budget | finished | hardware | commit |
-|---|---|---|---|---|---|---|
-| ann 3 / bob 1, no budgets | 4 | | | | | |
-| ann 1 / bob 1, ann budget $2 | 2 | | | | | |
-
-```
-uv run presafe gen --count 2000 --out ann.jsonl --seed 1
-uv run presafe gen --count 2000 --out bob.jsonl --seed 2
-uv run presafe submit ann.jsonl --job jobs/ann3 --owner ann --weight 3
-uv run presafe submit bob.jsonl --job jobs/bob1 --owner bob --weight 1
-uv run presafe fleet --job jobs/ann3 --job jobs/bob1 --workers 4 --model Qwen/Qwen2.5-7B-Instruct \
-    --backend-opt gpu_memory_utilization=0.22 --json > results/fleet_weights.json
-uv run presafe submit ann.jsonl --job jobs/ann_capped --owner ann --budget-usd 2
-uv run presafe submit bob.jsonl --job jobs/bob_free --owner bob
-uv run presafe fleet --job jobs/ann_capped --job jobs/bob_free --workers 2 --model Qwen/Qwen2.5-7B-Instruct \
-    --backend-opt gpu_memory_utilization=0.45 --json > results/fleet_budget.json
-```
-
-The share column is each job's `spent_usd` at the last `history` entry where both jobs still had work; the budget row reports `spent_usd` against `budget_usd` for the capped job and the free job's `finished`. The same two scenarios run in CI on every push with the test engine (`tests/test_fleet.py`): three-to-one worker time at weights 3 and 1, and a capped job stopped within one tick and one grace period of its budget while the other job finishes.
-
 ## Design
 
-**The hard problem** is what to save, and how often, so that checkpointing costs less than the work it protects. The checkpoint unit here is one finished request, and the two knobs are batch size (how much decode work is in flight and lost on a hard kill) and lease length (how long a dead worker's requests stay stuck before another worker may take them). The policy sweep above measures both, and the KV cache tiers below carry the prefill work of a killed worker over to its replacement.
+**The hard problem** is what to save, and how often, so that checkpointing costs less than the work it protects. The checkpoint unit here is one finished request, and the two knobs are batch size (how much decode work is in flight and lost on a hard kill) and lease length (how long a dead worker's requests stay stuck before another worker may take them). `scripts/policy_sweep.py` measures both, and the KV cache tiers carry the prefill work of a killed worker over to its replacement.
 
 **State lives in one SQLite file per job** (`state.sqlite`, WAL mode). Every request is `pending`, `leased` or `done`. A worker leases a batch with one `UPDATE`, renews its leases from a background thread, and commits each result with the change to `done` in the same transaction. A process killed at any instruction leaves a request either done or still leased; nothing is half-recorded. The coordinator holds no state, so it can die as well. Rejected: a separate results file appended by workers, because a crash between the append and the state change is exactly the double-count this project exists to prevent.
 

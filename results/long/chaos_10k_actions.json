@@ -1,0 +1,41 @@
+{
+ "requests": 10000,
+ "results": 10000,
+ "duplicates": 0,
+ "gaps": 0,
+ "kills_soft": 19,
+ "kills_hard": 14,
+ "worker_restarts": 33,
+ "workers_total": 37,
+ "leases_reclaimed": 108,
+ "leases_released": 108,
+ "results_rejected": 0,
+ "retried_results": 200,
+ "wall_s_chaos": 18.022136449813843,
+ "wall_s_no_chaos": 3.946241617202759,
+ "billed_s": 57.93303322792053,
+ "useful_s": 36.16653701640405,
+ "startup_s": 9.999409914016724,
+ "wasted_s": 21.766496211516483,
+ "wasted_fraction": 0.3757182215176372,
+ "results_equal_chaos_off_run": true,
+ "config": {
+  "workers": 4,
+  "batch_size": 16,
+  "lease_s": 1.0,
+  "per_token_s": 0.001,
+  "startup_s": 0.2,
+  "grace_s": 0.5,
+  "restart_delay_s": 0.1,
+  "chaos_mean_interval_s": 0.6,
+  "chaos_hard_fraction": 0.5,
+  "chaos_seed": 42
+ },
+ "machine": {
+  "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "cpu": "",
+  "python": "3.13.18",
+  "commit": "79e2cfc"
+ },
+ "test_wall_s": 22.716440677642822
+}

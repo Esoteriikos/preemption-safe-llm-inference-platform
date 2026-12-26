@@ -9,10 +9,10 @@ Described here for the repository owner to send. Neither has been filed.
 **Problem.** `LLM.generate(prompts, sampling_params)` runs the whole batch to completion. The
 engine underneath can abort a request between decode steps (`LLMEngine.abort_request`), but
 the offline API gives the caller no hook to reach that point: a caller who receives a
-preemption notice can only wait for the batch to finish or kill the process and lose it. In
-this project the `vllm` backend therefore honours a notice between batches only, and the
-runbook keeps batches shorter than the grace period. The `vllm-server` backend does not have
-the problem, because the server schedules continuously and an HTTP client can simply stop.
+preemption notice can only wait for the batch to finish or kill the process and lose it. This
+project's `vllm` backend therefore checks the notice between batches and the runbook sizes
+batches to the grace period; the `vllm-server` backend stops between requests because the
+server schedules continuously.
 
 **Proposed change.** An optional `should_stop: Callable[[], bool] | None = None` argument on
 `LLM.generate` (and `LLM.chat`), checked once per engine step inside the `_run_engine` loop.
@@ -48,8 +48,7 @@ still fails unless `max_local_cpu_size` is set to a positive number, because the
 the CPU buffer size is positive runs before the check of whether the CPU tier is enabled. A
 user who turns the CPU tier off and removes its size, as the option names suggest, gets an
 error about a tier they are not using. This project's `lmcache_env` sets the size whenever
-LMCache is on, which hides the problem but means a disk-only deployment still reserves a CPU
-buffer.
+LMCache is on, so a disk-only deployment also reserves a CPU buffer.
 
 **Proposed change.** Validate `max_local_cpu_size > 0` only when `local_cpu` is true (or when
 a remote tier needs the CPU buffer as its staging area, which the validator can say in its
