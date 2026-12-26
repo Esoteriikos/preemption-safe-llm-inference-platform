@@ -6,13 +6,13 @@ A job is a JSONL file of requests. Workers lease requests from a SQLite queue, r
 
 ## Dashboard
 
-![One screen for the job ann in a fleet of four workers shared by three owners: 1,800 of 1,800 done, the 5 min deadline met with 3.7 min to spare, 14% of the budget spent; a timeline of its four worker processes, one marked S for a soft kill and one H for a hard kill; results per second with workers alive under it; 88.7% of billed GPU time useful; the table of the three jobs with owner, weight, share, spend and budget; a searchable table of every request with its attempts and the worker that finished it.](docs/ui-fleet.png)
+![One screen for the job ann in a fleet of four workers shared by three owners: 1,800 of 1,800 done, the 5 min deadline met with 3.6 min to spare, 16.8% of the budget spent; a timeline of its five worker processes, one marked S for a soft kill and one H for a hard kill; results per second with workers alive under it; 80.9% of billed GPU time useful; the table of the three jobs with owner, weight, share of worker time while all three ran and over the whole run, spend, dollars per 1,000 requests and budget; a searchable table of every request with its attempts and the worker that finished it.](docs/ui-fleet.png)
 
 ```
 uv run presafe ui --job jobs/ann --job jobs/bob --job jobs/cara --open
 ```
 
-Look at the top row and the fleet table: how far the job is, how much of the deadline and the budget it has used, and what share of the workers each owner got. The picture is a recorded 3,600-request run of three jobs (weights 3, 1 and 2, each with a budget, a 5 min deadline) on four workers, with a kill every 45 s on average, half of them with notice, on the deterministic test engine under `tests/` rather than on a GPU; the page says so in its header. The page updates every 2 s while a job runs, opens a finished job, and `presafe status --html FILE` writes the same page with the data inside it. Plain HTML, CSS and JavaScript from this package, served on 127.0.0.1, no outside requests.
+Look at the top row and the fleet table: how far the job is, how much of the deadline and the budget it has used, and that each owner's share of worker time while all three jobs ran matches their weight. The picture is a recorded 3,600-request run of three jobs (weights 3, 1 and 2, each with a budget, a 5 min deadline) on four workers, with a kill every 45 s on average, half of them with notice, on the deterministic test engine under `tests/` rather than on a GPU; the page says so in its header. The page updates every 2 s while a job runs, opens a finished job, and `presafe status --html FILE` writes the same page with the data inside it. Plain HTML, CSS and JavaScript from this package, served on 127.0.0.1, no outside requests.
 
 ## Quickstart
 
@@ -65,7 +65,7 @@ uv run presafe run --job jobs/demo --requests requests.jsonl --workers 4 \
 
 Workers on several machines can share one job: put the job directory on storage they all see and start `presafe worker --job <dir> --model ...` on each; the coordinator is only needed for restarts and chaos.
 
-Several jobs from several people can share one set of GPUs. Each job carries an owner, a fair-share weight and an optional budget, and `fleet` keeps the workers split by weight and stops a job's workers when its spend reaches its budget:
+Several jobs from several people can share one set of GPUs. Each job carries an owner, a fair-share weight and an optional budget, and `fleet` keeps the workers split by weight and stops a job's workers when its spend reaches its budget. Whole workers rarely split exactly by weight, so the odd worker takes turns between the jobs that are owed a fraction; a job keeps a worker it was handed for at least `--hold-s` (30 s by default), so a turn always outlasts the model load it starts with:
 
 ```
 uv run presafe submit ann.jsonl --job jobs/ann --owner ann --weight 3 --budget-usd 40

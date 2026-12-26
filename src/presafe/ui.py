@@ -187,6 +187,7 @@ def job_snapshot(
             "test_engine": engine.startswith(TEST_ENGINE_PREFIX),
             "status": st.to_dict(),
             "results": stats["count"],
+            "finished_at": stats["last_at"] if st.finished else None,
             "t0": t0,
             "t1": t1,
             "workers": [
@@ -231,7 +232,17 @@ def state_payload(
             out.append(job_snapshot(job, price, now, q=q, state=state, sort=sort, limit=limit))
         else:
             out.append(job_snapshot(job, price, now, limit=0))
-    return {"now": now, "jobs": out, "selected": selected}
+    # worker time while every job still had work: the window in which the shares
+    # can be compared with the weights
+    ends = [j["finished_at"] for j in out if j["finished_at"] is not None]
+    until = min(ends) if len(ends) == len(out) else (min(ends + [now]) if ends else now)
+    t0 = min(j["t0"] for j in out)
+    for j in out:
+        j["billed_shared_s"] = sum(
+            max(0.0, min(w["exited"] if w["exited"] is not None else now, until) - w["started"])
+            for w in j["workers"]
+        )
+    return {"now": now, "jobs": out, "selected": selected, "shared_until_s": until - t0}
 
 
 def render_page(payload: dict[str, Any] | None) -> str:

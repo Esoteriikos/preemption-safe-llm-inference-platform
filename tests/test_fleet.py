@@ -5,7 +5,7 @@ import json
 import pytest
 
 from presafe.cli import main, submit
-from presafe.fleet import Fleet, FleetConfig, share_targets
+from presafe.fleet import Fleet, FleetConfig, hold_targets, share_targets
 from presafe.job import JobDir, JobError
 from presafe.store import Store
 from tests.double import DOUBLE, double_config
@@ -95,6 +95,84 @@ def test_weighted_shares_over_a_run(tmp_path):
     assert 2.2 < last[0] / last[1] < 3.8, last
     with Store(a / "state.sqlite") as s:
         assert "budget_exhausted" not in s.event_counts()
+
+
+def test_hold_keeps_a_fresh_worker_with_its_job():
+    weights = {0: 3.0, 1: 1.0, 2: 2.0}
+    demand = {0: 50, 1: 50, 2: 50}
+    current = {0: 2, 1: 1, 2: 1}
+    # rounding now wants the spare slot on job 2, but job 1 got it a second ago
+    wanted = {0: 2, 1: 0, 2: 2}
+    kept = hold_targets(wanted, current, {1: 100.0}, 101.0, 30.0, 4, weights, demand, {})
+    assert kept == current
+    # after the hold the slot moves
+    assert hold_targets(wanted, current, {1: 100.0}, 131.0, 30.0, 4, weights, demand, {}) == wanted
+    # a job that ran out of work is not held, whatever it was given
+    assert (
+        hold_targets(wanted, current, {1: 100.0}, 101.0, 30.0, 4, weights, {0: 50, 2: 50}, {})
+        == wanted
+    )
+    # a held spare never costs another job a whole worker its weight entitles it to:
+    # cara holds the spare, so bob waits for it instead of ann dropping to one worker
+    kept = hold_targets(
+        {0: 2, 1: 1, 2: 1},
+        {0: 2, 1: 0, 2: 2},
+        {2: 100.0},
+        101.0,
+        30.0,
+        4,
+        weights,
+        demand,
+        {0: 9.0, 1: 0.0, 2: 9.0},
+    )
+    assert kept == {0: 2, 1: 0, 2: 2}
+    # the fleet never exceeds its size: held workers come off the others' share
+    wanted = {0: 3, 1: 0, 2: 1}
+    kept = hold_targets(wanted, {0: 2, 1: 1, 2: 1}, {1: 100.0}, 101.0, 30.0, 4, weights, demand, {})
+    assert kept[1] == 1 and sum(kept.values()) == 4
+
+
+def test_a_spare_slot_is_not_passed_around_every_tick(tmp_path):
+    """Three weights on four workers leave one slot to share by turns. Each turn must
+    last long enough to do work: a model load that is stopped before its first batch
+    is pure waste (the fleet run behind the README picture lost 46 processes that way
+    before the hold existed)."""
+    jobs = [
+        make_job(tmp_path, "ann", 480, owner="ann", weight=3.0),
+        make_job(tmp_path, "bob", 160, owner="bob", weight=1.0),
+        make_job(tmp_path, "cara", 320, owner="cara", weight=2.0),
+    ]
+    hold = 3.0
+    result = Fleet(jobs, fleet_config(4, hold_s=hold)).run()
+    assert result["finished"] and result["wall_s"] > 4
+    # from the fleet's own record: while a job had work, its target never fell within
+    # the hold of its last rise
+    history = result["history"]
+    totals = [480, 160, 320]
+    raised = [history[0]["t"]] * 3
+    for prev, h in zip(history, history[1:], strict=False):
+        for i in range(3):
+            if h["targets"][i] > prev["targets"][i]:
+                raised[i] = h["t"]
+            elif h["targets"][i] < prev["targets"][i] and totals[i] - h["done"][i] > 4 * 8:
+                assert h["t"] - raised[i] >= hold - 0.5, (i, h, raised)
+    # and in the stores: a process started while every job still had work did work
+    ends = []
+    for job in jobs:
+        with Store(job / "state.sqlite") as s:
+            ends.append(s.result_stats()["last_at"])
+    first_finish = min(ends)
+    idle = 0
+    for job in jobs:
+        with Store(job / "state.sqlite") as s:
+            for w in s.workers():
+                if w["started_at"] > first_finish - 2 * hold:
+                    continue
+                n = s._conn.execute(
+                    "SELECT COUNT(*) FROM results WHERE worker_id = ?", (w["worker_id"],)
+                ).fetchone()[0]
+                idle += n == 0
+    assert idle <= 1, idle
 
 
 def test_budget_stops_a_job_and_resume_continues_it(tmp_path):

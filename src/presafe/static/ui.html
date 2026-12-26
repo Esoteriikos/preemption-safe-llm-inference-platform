@@ -98,7 +98,8 @@ button{cursor:pointer}
     <div id="waste"></div>
   </section>
   <section class="span12" aria-labelledby="h-fleet">
-    <h2 id="h-fleet">Jobs sharing the fleet (share = part of all worker time so far)</h2>
+    <h2 id="h-fleet">Jobs sharing the fleet</h2>
+    <p class="note" id="fleetnote"></p>
     <div class="scroll" id="fleet"></div>
   </section>
   <section class="span12" aria-labelledby="h-req">
@@ -246,10 +247,15 @@ function niceTicks(span, n){
 }
 function renderFleet(jobs){
   const total = jobs.reduce((a, j) => a + j.status.billed_s, 0) || 1, tw = jobs.reduce((a, j) => a + j.weight, 0) || 1;
-  let h = `<table><thead><tr><th>job</th><th>owner</th><th class="num">weight</th><th class="num">share</th><th class="num">done</th><th class="num">spent</th><th class="num">budget</th><th>state</th></tr></thead><tbody>`;
+  const shared = jobs.reduce((a, j) => a + (j.billed_shared_s || 0), 0) || 1;
+  $("fleetnote").textContent = jobs.length > 1
+    ? `Share of all worker time: first while every job still had work (the first ${fmtS(data.shared_until_s)}), when it can be compared with the weight; then over the whole run, where a job that finished early leaves its workers to the others. Worker time includes model loads.`
+    : "One job: it gets every worker.";
+  let h = `<table><thead><tr><th>job</th><th>owner</th><th class="num">weight</th><th class="num">share while all ran</th><th class="num">share over the run</th><th class="num">done</th><th class="num">spent</th><th class="num">$ per 1,000 requests</th><th class="num">budget</th><th>state</th></tr></thead><tbody>`;
   jobs.forEach((j, i) => {
     const st = j.status, state = st.finished ? "finished" : j.budget_exhausted ? "budget exhausted" : st.workers_alive ? `running, ${st.workers_alive} workers` : "stopped";
-    h += `<tr class="${i === view.job ? "sel" : ""}"><td><button type="button" data-job="${i}" aria-pressed="${i === view.job}">${esc(j.name)}</button></td><td>${esc(j.owner || "–")}</td><td class="num">${j.weight} (${pct(j.weight, tw)})</td><td class="num">${pct(st.billed_s, total)}</td><td class="num">${fmtN(st.done)} / ${fmtN(st.total)}</td><td class="num">${usd(st.cost)}</td><td class="num">${j.budget_usd == null ? "–" : usd(j.budget_usd)}</td><td>${esc(state)}</td></tr>`;
+    const per1k = st.done ? usd(1000 * st.cost / st.done) : "–";
+    h += `<tr class="${i === view.job ? "sel" : ""}"><td><button type="button" data-job="${i}" aria-pressed="${i === view.job}">${esc(j.name)}</button></td><td>${esc(j.owner || "–")}</td><td class="num">${j.weight} (${pct(j.weight, tw)})</td><td class="num">${pct(j.billed_shared_s || 0, shared)}</td><td class="num">${pct(st.billed_s, total)}</td><td class="num">${fmtN(st.done)} / ${fmtN(st.total)}</td><td class="num">${usd(st.cost)}</td><td class="num">${per1k}</td><td class="num">${j.budget_usd == null ? "–" : usd(j.budget_usd)}</td><td>${esc(state)}</td></tr>`;
   });
   $("fleet").innerHTML = h + "</tbody></table>";
   $("fleet").querySelectorAll("button[data-job]").forEach(b => b.addEventListener("click", () => { view.job = parseInt(b.dataset.job, 10); view.limit = 200; load(); }));
