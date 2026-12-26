@@ -174,6 +174,9 @@ def submit(
     job_path: Path,
     name: str | None = None,
     group_by: str = DEFAULT_GROUP_BY,
+    owner: str = "",
+    weight: float = 1.0,
+    budget_usd: float | None = None,
 ) -> int:
     """Create a job directory from a request file. Returns the request count."""
     job = JobDir(job_path)
@@ -186,8 +189,27 @@ def submit(
     write_jsonl(job.requests_file, (r.to_line() for r in requests))
     with Store(job.state_file) as store:
         store.load_requests(requests, group_by)
-    job.write_meta(new_meta(name or job_path.name, requests_path, requests, group_by))
+    job.write_meta(
+        new_meta(
+            name or job_path.name,
+            requests_path,
+            requests,
+            group_by,
+            owner=owner,
+            weight=weight,
+            budget_usd=budget_usd,
+        )
+    )
     return len(requests)
+
+
+def add_owner_args(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("owner")
+    g.add_argument("--owner", default="", help="who the job belongs to (for presafe fleet)")
+    g.add_argument("--weight", type=float, default=1.0, help="fair share weight in a fleet")
+    g.add_argument(
+        "--budget-usd", type=float, help="stop the job's workers once its GPU spend reaches this"
+    )
 
 
 def add_group_arg(p: argparse.ArgumentParser) -> None:
@@ -200,7 +222,15 @@ def add_group_arg(p: argparse.ArgumentParser) -> None:
 
 
 def cmd_submit(args: argparse.Namespace) -> int:
-    n = submit(Path(args.requests), Path(args.job), args.name, args.group_by)
+    n = submit(
+        Path(args.requests),
+        Path(args.job),
+        args.name,
+        args.group_by,
+        owner=args.owner,
+        weight=args.weight,
+        budget_usd=args.budget_usd,
+    )
     print(f"submitted {n} requests to {args.job}")
     return 0
 
@@ -210,7 +240,14 @@ def cmd_run(args: argparse.Namespace, *, resume: bool = False) -> int:
     if not job.exists():
         if resume or not getattr(args, "requests", None):
             raise JobError(f"{args.job} is not a job directory; submit first or pass --requests")
-        n = submit(Path(args.requests), job.root, group_by=args.group_by)
+        n = submit(
+            Path(args.requests),
+            job.root,
+            group_by=args.group_by,
+            owner=args.owner,
+            weight=args.weight,
+            budget_usd=args.budget_usd,
+        )
         if not args.json:
             print(f"submitted {n} requests to {args.job}", flush=True)
     cfg = run_config_from_args(args)
@@ -250,7 +287,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         else:
             if args.watch:
                 print("\033[2J\033[H", end="")
-            print(format_status(st, meta["name"]), flush=True)
+            print(format_status(st, meta["name"], meta), flush=True)
             if args.html and not args.watch:
                 print(f"wrote {args.html}")
         if not args.watch or st.finished:
@@ -378,6 +415,40 @@ def cmd_plan(args: argparse.Namespace) -> int:
     else:
         print(format_plan(result, ests))
     return 0 if result.deadline_met else 3
+
+
+def cmd_fleet(args: argparse.Namespace) -> int:
+    from .fleet import Fleet, FleetConfig, dump, format_fleet
+
+    chaos = None
+    if args.chaos_mean_s is not None:
+        chaos = ChaosConfig(
+            mean_interval_s=args.chaos_mean_s,
+            hard_fraction=args.chaos_hard_fraction,
+            seed=args.chaos_seed,
+            max_kills=args.chaos_max_kills,
+        )
+    cfg = FleetConfig(
+        workers=args.workers,
+        backend=backend_from_args(args),
+        batch_size=args.batch_size,
+        lease_s=args.lease_s,
+        price_per_gpu_hour=args.price_per_gpu_hour,
+        chaos=chaos,
+        restart_delay_s=args.restart_delay_s,
+        grace_s=args.grace_s,
+        tick_s=args.tick_s,
+        timeout_s=args.timeout_s,
+        verbose=args.verbose,
+    )
+    for j in args.job:
+        if not JobDir(Path(j)).exists():
+            raise JobError(f"{j} is not a job directory; submit it first")
+    result = Fleet([Path(j) for j in args.job], cfg).run()
+    print(dump(result) if args.json else format_fleet(result))
+    if result["finished"]:
+        return 0
+    return 130 if result["interrupted"] else 3
 
 
 def cmd_trace(args: argparse.Namespace) -> int:
@@ -549,12 +620,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--job", required=True, help="job directory to create")
     p.add_argument("--name")
     add_group_arg(p)
+    add_owner_args(p)
     p.set_defaults(func=cmd_submit)
 
     p = sub.add_parser("run", help="run a job with N workers until every request is done")
     p.add_argument("--job", required=True)
     p.add_argument("--requests", help="submit this file first if the job does not exist yet")
     add_group_arg(p)
+    add_owner_args(p)
     add_run_args(p)
     add_worker_args(p)
     add_backend_args(p)
@@ -592,6 +665,26 @@ def build_parser() -> argparse.ArgumentParser:
     add_worker_args(p)
     add_backend_args(p)
     p.set_defaults(func=cmd_worker)
+
+    p = sub.add_parser(
+        "fleet", help="run several jobs on one set of workers with fair shares and budgets"
+    )
+    p.add_argument("--job", action="append", required=True, help="job directory, repeatable")
+    p.add_argument("--workers", type=int, default=2)
+    p.add_argument("--chaos-mean-s", type=float)
+    p.add_argument("--chaos-hard-fraction", type=float, default=0.5)
+    p.add_argument("--chaos-seed", type=int, default=0)
+    p.add_argument("--chaos-max-kills", type=int)
+    p.add_argument("--restart-delay-s", type=float, default=0.0)
+    p.add_argument("--grace-s", type=float, default=5.0)
+    p.add_argument("--tick-s", type=float, default=0.5, help="how often shares are recomputed")
+    p.add_argument("--price-per-gpu-hour", type=float, default=2.0)
+    p.add_argument("--timeout-s", type=float)
+    p.add_argument("--verbose", action="store_true")
+    p.add_argument("--json", action="store_true")
+    add_backend_args(p)
+    add_worker_args(p)
+    p.set_defaults(func=cmd_fleet)
 
     p = sub.add_parser("trace", help="write the kills of a job as a replayable trace")
     p.add_argument("--job", required=True)

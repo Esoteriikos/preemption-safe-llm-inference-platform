@@ -188,8 +188,18 @@ class JobDir:
 
 
 def new_meta(
-    name: str, source: Path, requests: list[Request], group_by: str = DEFAULT_GROUP_BY
+    name: str,
+    source: Path,
+    requests: list[Request],
+    group_by: str = DEFAULT_GROUP_BY,
+    owner: str = "",
+    weight: float = 1.0,
+    budget_usd: float | None = None,
 ) -> dict[str, Any]:
+    if weight <= 0:
+        raise JobError("weight must be positive")
+    if budget_usd is not None and budget_usd < 0:
+        raise JobError("budget must not be negative")
     total_tokens = sum(r.max_tokens for r in requests)
     return {
         "name": name,
@@ -199,5 +209,8 @@ def new_meta(
         "max_tokens_total": total_tokens,
         "group_by": group_by,
         "groups": len({group_key(r, group_by) for r in requests}),
-        "format": 2,
+        "owner": owner,
+        "weight": weight,
+        "budget_usd": budget_usd,
+        "format": 3,
     }
