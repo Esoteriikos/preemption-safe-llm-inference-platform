@@ -7,17 +7,17 @@
  "kills_hard": 14,
  "worker_restarts": 33,
  "workers_total": 37,
- "leases_reclaimed": 108,
- "leases_released": 108,
+ "leases_reclaimed": 82,
+ "leases_released": 113,
  "results_rejected": 0,
- "retried_results": 200,
- "wall_s_chaos": 18.022136449813843,
- "wall_s_no_chaos": 3.946241617202759,
- "billed_s": 57.93303322792053,
- "useful_s": 36.16653701640405,
- "startup_s": 9.999409914016724,
- "wasted_s": 21.766496211516483,
- "wasted_fraction": 0.3757182215176372,
+ "retried_results": 185,
+ "wall_s_chaos": 18.486318588256836,
+ "wall_s_no_chaos": 4.213320255279541,
+ "billed_s": 59.80815649032593,
+ "useful_s": 36.49499942590617,
+ "startup_s": 10.247909307479858,
+ "wasted_s": 23.313157064419755,
+ "wasted_fraction": 0.389798957742339,
  "results_equal_chaos_off_run": true,
  "config": {
   "workers": 4,
@@ -35,7 +35,7 @@
   "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
   "cpu": "",
   "python": "3.13.18",
-  "commit": "79e2cfc"
+  "commit": "f757c13"
  },
- "test_wall_s": 22.716440677642822
+ "test_wall_s": 23.257392168045044
 }
