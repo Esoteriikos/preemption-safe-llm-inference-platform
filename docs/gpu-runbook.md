@@ -20,7 +20,14 @@ uv run presafe run --job jobs/chaos --requests requests.jsonl --workers 2 \
 uv run presafe results --job jobs/chaos
 ```
 
-After this run, `uv run presafe trace --job jobs/chaos --out results/chaos_10k_kills.csv` records the kills it saw; `--chaos-trace results/chaos_10k_kills.csv` replays them in later runs and in `presafe simulate`, and the measured `startup_s` and tokens per second from `presafe status --json` calibrate the simulator (`--startup-s`, `--per-token-s`) for this model and GPU.
+After this run, the README picture of the dashboard comes from the same job; this writes it (the `browser` group holds Playwright, whose Chromium the second command fetches once):
+
+```
+uv sync --group dev --group browser && uv run playwright install chromium
+uv run presafe ui --job jobs/chaos --screenshot docs/ui-chaos-10k.png --width 1280
+```
+
+Then change the README caption to name this run and the model. `uv run presafe trace --job jobs/chaos --out results/chaos_10k_kills.csv` records the kills it saw; `--chaos-trace results/chaos_10k_kills.csv` replays them in later runs and in `presafe simulate`, and the measured `startup_s` and tokens per second from `presafe status --json` calibrate the simulator (`--startup-s`, `--per-token-s`) for this model and GPU.
 
 ## 2. Platform against the baseline
 

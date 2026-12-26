@@ -1,7 +1,7 @@
 import pytest
 
 from presafe.job import Request, Result
-from presafe.status import compute_status, format_status, render_html
+from presafe.status import compute_status, format_status
 from presafe.store import Store
 
 
@@ -52,8 +52,6 @@ def test_wasted_work_is_billed_minus_useful(store):
 
     text = format_status(st, "demo")
     assert "job demo" in text and "wasted" in text and "$0.0450" in text
-    page = render_html(st, "demo", store.workers(), now=130.0)
-    assert "hard_kill" in page and "alive" in page and "4 of 10 done" in page
 
 
 def test_status_on_empty_untouched_job(store):

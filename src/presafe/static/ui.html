@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>presafe</title>
+<style>
+:root{--fg:#1b1b1b;--bg:#fff;--mute:#5b5b5b;--line:#d6d6d6;--soft:#f1f1f1;--accent:#1f5fbf;--accent-soft:#c9d9f3;--hard:#b3261e;--notice:#8a5a00;--ok:#2a6f2a;--focus:#ff8c00}
+@media (prefers-color-scheme:dark){:root{--fg:#e6e6e6;--bg:#141414;--mute:#a3a3a3;--line:#3a3a3a;--soft:#1f1f1f;--accent:#7aa7ec;--accent-soft:#2b3f63;--hard:#ff6f61;--notice:#e0a93a;--ok:#7fcf7f;--focus:#ffb347}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+header{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;align-items:baseline;padding:.5rem .8rem;border-bottom:1px solid var(--line)}
+header h1{font-size:1.05rem;margin:0;font-weight:600}
+header .mute{color:var(--mute)}
+main{display:grid;gap:.6rem;padding:.6rem .8rem;grid-template-columns:repeat(12,1fr)}
+section{border:1px solid var(--line);border-radius:4px;padding:.45rem .6rem;min-width:0}
+section h2{font-size:.78rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin:0 0 .35rem}
+.span4{grid-column:span 4}.span6{grid-column:span 6}.span8{grid-column:span 8}.span12{grid-column:span 12}
+@media (max-width:900px){.span4,.span6,.span8{grid-column:span 12}}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:.1rem .8rem;margin:0}
+.kv dt{color:var(--mute)}.kv dd{margin:0;font-variant-numeric:tabular-nums}
+.barrow{display:flex;align-items:center;gap:.5rem;margin:.25rem 0}
+.bar{position:relative;flex:1;height:.7rem;background:var(--soft);border:1px solid var(--line);border-radius:2px;overflow:hidden}
+.bar>i{position:absolute;left:0;top:0;bottom:0;background:var(--accent)}
+.barrow>b{font-weight:500;font-size:.78rem;white-space:nowrap}
+.bar.budget>i{background:var(--notice)}.bar.over>i{background:var(--hard)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:.15rem .45rem;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--mute);font-weight:600;position:sticky;top:0;background:var(--bg)}
+th button{all:unset;cursor:pointer;color:inherit}th button:focus-visible{outline:2px solid var(--focus)}
+td.num,th.num{text-align:right}
+.scroll{max-height:17rem;overflow:auto}
+.sel{background:var(--accent-soft)}
+svg{display:block;width:100%;height:auto}
+svg text{font:11px system-ui,sans-serif;fill:var(--fg)}
+svg .axis{stroke:var(--line)}
+svg .grid{stroke:var(--line);stroke-dasharray:2 3}
+svg .start{fill:var(--soft);stroke:var(--mute);stroke-dasharray:2 2}
+svg .work{fill:var(--accent)}
+svg .mark{font-weight:700}
+svg .hard{fill:var(--hard)}svg .soft{fill:var(--notice)}svg .fin{fill:var(--ok)}svg .other{fill:var(--mute)}
+svg .tput{fill:var(--accent);opacity:.85}
+svg .alive{fill:none;stroke:var(--fg);stroke-width:1.2}
+svg .tick-hard{stroke:var(--hard)}svg .tick-soft{stroke:var(--notice)}svg .tick-reclaim{stroke:var(--mute)}
+svg [tabindex]:focus{outline:2px solid var(--focus)}
+.legend{display:flex;flex-wrap:wrap;gap:.3rem .9rem;color:var(--mute);font-size:.75rem;margin-top:.2rem}
+.legend i{display:inline-block;width:.7rem;height:.7rem;vertical-align:-1px;margin-right:.25rem;border-radius:1px}
+form.filters{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin-bottom:.35rem}
+input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:3px;padding:.15rem .4rem}
+button{cursor:pointer}
+.state-pending{color:var(--mute)}.state-leased{color:var(--notice)}.state-done{color:var(--ok)}
+.note{color:var(--mute);font-size:.78rem}
+.err{color:var(--hard)}
+#detail{font-size:.8rem;color:var(--mute);min-height:1.2rem;margin-top:.2rem}
+.tabs{display:flex;gap:.3rem;flex-wrap:wrap;margin-bottom:.3rem}
+.tabs button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
+.empty{color:var(--mute);padding:.5rem 0}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">presafe</h1>
+  <span id="state" class="mute">loading</span>
+  <span id="engine" class="mute"></span>
+  <span id="source" class="mute"></span>
+  <span id="updated" class="mute"></span>
+  <a id="link" href="#" class="mute">link to this view</a>
+</header>
+<main>
+  <section class="span4" aria-labelledby="h-progress">
+    <h2 id="h-progress">Progress</h2>
+    <div id="progress"></div>
+  </section>
+  <section class="span4" aria-labelledby="h-time">
+    <h2 id="h-time">Time and deadline</h2>
+    <div id="time"></div>
+  </section>
+  <section class="span4" aria-labelledby="h-cost">
+    <h2 id="h-cost">Cost and budget</h2>
+    <div id="cost"></div>
+  </section>
+  <section class="span8" aria-labelledby="h-timeline">
+    <h2 id="h-timeline">Workers over time</h2>
+    <div class="scroll" id="timeline"></div>
+    <div class="legend"><span><i style="background:var(--soft);border:1px dashed var(--mute)"></i>starting (loading the model)</span><span><i style="background:var(--accent)"></i>working</span><span><b class="hard" style="color:var(--hard)">H</b> hard kill</span><span><b style="color:var(--notice)">S</b> soft kill (notice)</span><span><b style="color:var(--ok)">F</b> finished</span><span><b style="color:var(--mute)">C</b> crash, <b style="color:var(--mute)">D</b> scaled down, <b style="color:var(--mute)">B</b> budget, <b style="color:var(--mute)">X</b> stopped</span></div>
+    <div id="detail" aria-live="polite"></div>
+  </section>
+  <section class="span4" aria-labelledby="h-fleet">
+    <h2 id="h-fleet">Jobs sharing the fleet (share = part of all worker time)</h2>
+    <div class="scroll" id="fleet"></div>
+  </section>
+  <section class="span8" aria-labelledby="h-tput">
+    <h2 id="h-tput">Throughput, workers alive and expired leases</h2>
+    <div id="tput"></div>
+    <div class="legend"><span><i style="background:var(--accent)"></i>results committed per second</span><span><i style="border-top:1.5px solid var(--fg);height:0;vertical-align:3px"></i>workers alive</span><span><i style="border-left:2px solid var(--mute);width:0"></i>lease expired and reclaimed</span><span><i style="border-left:2px solid var(--hard);width:0"></i>hard kill</span><span><i style="border-left:2px solid var(--notice);width:0"></i>soft kill</span></div>
+  </section>
+  <section class="span4" aria-labelledby="h-waste">
+    <h2 id="h-waste">GPU time</h2>
+    <div id="waste"></div>
+  </section>
+  <section class="span12" aria-labelledby="h-req">
+    <h2 id="h-req">Requests</h2>
+    <form class="filters" id="filters" onsubmit="return false">
+      <label>Search <input id="q" type="search" placeholder="id or prompt text" autocomplete="off"></label>
+      <label>State <select id="fstate"><option value="">all</option><option value="pending">pending</option><option value="leased">leased</option><option value="done">done</option></select></label>
+      <label>Sort <select id="sort"><option value="seq">file order</option><option value="attempts">attempts</option><option value="done_at">finished</option><option value="tokens">tokens</option></select></label>
+      <span id="reqcount" class="note"></span>
+      <button type="button" id="more">show 200 more</button>
+    </form>
+    <div class="scroll" id="requests"></div>
+  </section>
+</main>
+<script>
+(function(){
+"use strict";
+const INLINE = /*__PRESAFE_DATA__*/null;
+const LIVE = INLINE === null;
+const POLL_MS = 2000;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtS = (s) => s == null || !isFinite(s) ? "–" : s < 90 ? s.toFixed(1) + " s" : s < 5400 ? (s/60).toFixed(1) + " min" : (s/3600).toFixed(2) + " h";
+const fmtN = (n) => n == null ? "–" : Number(n).toLocaleString("en-US");
+const pct = (a, b) => b ? (100*a/b).toFixed(1) + "%" : "–";
+const usd = (x) => x == null ? "–" : "$" + Number(x).toFixed(4);
+
+const view = { job: 0, q: "", state: "", sort: "seq", limit: 200 };
+function readHash(){
+  const h = new URLSearchParams(location.hash.slice(1));
+  view.job = parseInt(h.get("job") || "0", 10) || 0;
+  view.q = h.get("q") || ""; view.state = h.get("state") || ""; view.sort = h.get("sort") || "seq";
+  $("q").value = view.q; $("fstate").value = view.state; $("sort").value = view.sort;
+}
+function writeHash(){
+  const h = new URLSearchParams();
+  if (view.job) h.set("job", view.job); if (view.q) h.set("q", view.q);
+  if (view.state) h.set("state", view.state); if (view.sort !== "seq") h.set("sort", view.sort);
+  const s = "#" + h.toString();
+  if (location.hash !== s) history.replaceState(null, "", s || location.pathname);
+  $("link").href = location.href;
+}
+
+let data = null, lastErr = null;
+async function load(){
+  if (!LIVE) { data = INLINE; render(); return; }
+  const p = new URLSearchParams({job: view.job, q: view.q, state: view.state, sort: view.sort, limit: view.limit});
+  try {
+    const r = await fetch("api/state?" + p.toString(), {cache: "no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    data = await r.json(); lastErr = null;
+  } catch (e) { lastErr = e; }
+  render();
+}
+
+function render(){
+  if (lastErr) { $("state").textContent = "error: " + lastErr.message; $("state").className = "err"; if (!data) return; }
+  const jobs = data.jobs, j = jobs[Math.min(view.job, jobs.length - 1)] || jobs[0];
+  const st = j.status;
+  document.title = "presafe: " + j.name;
+  $("title").textContent = j.name;
+  const stateText = st.finished ? "finished" : (st.workers_alive ? "running" : "stopped");
+  $("state").textContent = stateText; $("state").className = "mute";
+  $("engine").textContent = "engine " + j.engine + (j.test_engine ? " (deterministic test engine under tests/, not a GPU)" : "");
+  $("source").textContent = LIVE ? "live, refreshes every " + (POLL_MS/1000) + " s" : "snapshot of a recorded run";
+  $("updated").textContent = "as of " + new Date(data.now * 1000).toLocaleTimeString();
+  renderProgress(j, st); renderTime(j, st); renderCost(j, st); renderTimeline(j); renderFleet(jobs); renderTput(j); renderWaste(st); renderRequests(j);
+  writeHash();
+}
+
+function bar(frac, label, cls){
+  const w = Math.max(0, Math.min(100, 100*frac));
+  return `<div class="barrow"><div class="bar ${cls||""}" role="img" aria-label="${esc(label)}"><i style="width:${w.toFixed(1)}%"></i></div><b>${esc(label)}</b></div>`;
+}
+function renderProgress(j, st){
+  $("progress").innerHTML = bar(st.total ? st.done/st.total : 0, `${fmtN(st.done)} of ${fmtN(st.total)} done (${pct(st.done, st.total)})`) +
+    `<dl class="kv"><dt>results committed</dt><dd>${fmtN(j.results)} rows, one per request</dd>
+    <dt>pending / leased</dt><dd>${fmtN(st.pending)} / ${fmtN(st.leased)} (${fmtN(st.expired_leases)} expired)</dd>
+    <dt>retried / rejected</dt><dd>${fmtN(st.retried_results)} results retried, ${fmtN(st.results_rejected)} late results rejected</dd>
+    <dt>tokens</dt><dd>${fmtN(st.tokens)} (${fmtN(Math.round(st.tokens_per_s))} tok/s)</dd></dl>`;
+}
+function renderTime(j, st){
+  let dl = `<dl class="kv"><dt>elapsed</dt><dd>${fmtS(st.elapsed_s)}</dd><dt>eta</dt><dd>${st.finished ? "done" : fmtS(st.eta_s)}</dd>
+  <dt>throughput</dt><dd>${st.throughput_rps.toFixed(2)} req/s overall, ${st.recent_rps.toFixed(2)} recent</dd>`;
+  const d = j.deadline;
+  if (d) {
+    const left = d.left_s;
+    dl += `<dt>deadline</dt><dd>${fmtS(d.deadline_s)} after start; ${st.finished ? (d.met ? "met, " + fmtS(-left) + " to spare" : "missed by " + fmtS(-left)) : (left >= 0 ? fmtS(left) + " left" : "over by " + fmtS(-left))}</dd>`;
+    if (d.plans) dl += `<dt>re-plans</dt><dd>${d.plans} (last: ${esc(d.last_plan || "")})</dd>`;
+    dl += "</dl>" + bar(d.deadline_s ? Math.min(1, st.elapsed_s/d.deadline_s) : 0, `${pct(Math.min(st.elapsed_s, d.deadline_s), d.deadline_s)} of the deadline used`, left < 0 ? "over" : "");
+  } else dl += `<dt>deadline</dt><dd>none set</dd></dl>`;
+  $("time").innerHTML = dl;
+}
+function renderCost(j, st){
+  let h = `<dl class="kv"><dt>spent</dt><dd>${usd(st.cost)} (billed ${fmtS(st.billed_s)})</dd>
+  <dt>estimated total</dt><dd>${st.finished ? usd(st.cost) : usd(st.cost_estimate_total)}</dd>
+  <dt>owner / weight</dt><dd>${esc(j.owner || "–")} / ${j.weight}</dd>`;
+  if (j.budget_usd != null) {
+    h += `<dt>budget</dt><dd>${usd(j.budget_usd)}${j.budget_exhausted ? ", exhausted" : ""}</dd></dl>` +
+      bar(j.budget_usd ? st.cost/j.budget_usd : 1, `${pct(Math.min(st.cost, j.budget_usd), j.budget_usd)} of budget spent`, st.cost >= j.budget_usd ? "over" : "budget");
+  } else h += `<dt>budget</dt><dd>none set</dd></dl>`;
+  $("cost").innerHTML = h;
+}
+
+const MARK = {hard_kill:["H","hard"], soft_kill:["S","soft"], finished:["F","fin"], scaled_down:["D","other"], exited:["F","fin"], stopped:["X","other"], budget:["B","other"]};
+function markFor(reason){ if (!reason) return null; if (reason.startsWith("crash")) return ["C","other"]; return MARK[reason] || ["X","other"]; }
+function renderTimeline(j){
+  const ws = j.workers, t0 = j.t0, span = Math.max(1, j.t1 - j.t0);
+  if (!ws.length) { $("timeline").innerHTML = '<p class="empty">no workers yet</p>'; return; }
+  const left = 112, right = 18, rowH = 14, top = 16, W = 760, plotW = W - left - right, H = top + rowH*ws.length + 6;
+  const x = (t) => left + plotW * (t - t0) / span;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="timeline of ${ws.length} workers">`;
+  const ticks = niceTicks(span, 8);
+  for (const t of ticks) s += `<line class="grid" x1="${x(t0+t)}" x2="${x(t0+t)}" y1="${top-4}" y2="${H-4}"/><text x="${x(t0+t)}" y="10" text-anchor="middle">${fmtS(t)}</text>`;
+  ws.forEach((w, i) => {
+    const y = top + i*rowH, end = w.exited ?? j.t1, ready = w.ready ?? end;
+    const label = w.id;
+    const how = w.killed ? w.killed + " kill" : (w.exit_reason || "alive");
+    const tip = `${w.id} (pool ${w.pool}${w.price != null ? ", $" + w.price + "/h" : ""}): started ${fmtS(w.started - t0)}, ready ${w.ready != null ? fmtS(w.ready - t0) : "never"}, ${w.exited != null ? "exited " + fmtS(w.exited - t0) + " (" + how + ")" : "alive"}, lifetime ${fmtS(end - w.started)}, ${w.results} results`;
+    s += `<g tabindex="0" data-tip="${esc(tip)}"><title>${esc(tip)}</title>`;
+    s += `<text x="${left-6}" y="${y+10}" text-anchor="end">${esc(label.length > 16 ? label.slice(0,15) + "…" : label)}</text>`;
+    s += `<rect class="start" x="${x(w.started)}" y="${y+2}" width="${Math.max(1, x(ready)-x(w.started))}" height="${rowH-5}"/>`;
+    if (w.ready != null) s += `<rect class="work" x="${x(w.ready)}" y="${y+2}" width="${Math.max(1, x(end)-x(w.ready))}" height="${rowH-5}"/>`;
+    const m = w.killed === "hard" ? MARK.hard_kill : w.killed === "soft" ? MARK.soft_kill : markFor(w.exit_reason);
+    if (m) s += `<text class="mark ${m[1]}" x="${Math.min(W-right-8, x(end)+2)}" y="${y+10}">${m[0]}</text>`;
+    s += "</g>";
+  });
+  s += "</svg>";
+  $("timeline").innerHTML = s;
+  $("timeline").querySelectorAll("g[tabindex]").forEach(g => {
+    const show = () => { $("detail").textContent = g.dataset.tip; };
+    g.addEventListener("mouseenter", show); g.addEventListener("focus", show);
+  });
+}
+function niceTicks(span, n){
+  const raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw))), c = [1,2,5,10].find(c => c*p >= raw) * p;
+  const out = []; for (let t = 0; t <= span; t += c) out.push(t); return out;
+}
+function renderFleet(jobs){
+  const total = jobs.reduce((a, j) => a + j.status.billed_s, 0) || 1, tw = jobs.reduce((a, j) => a + j.weight, 0) || 1;
+  let h = `<table><thead><tr><th>job</th><th>owner</th><th class="num">weight</th><th class="num">share</th><th class="num">done</th><th class="num">spent</th><th class="num">budget</th><th>state</th></tr></thead><tbody>`;
+  jobs.forEach((j, i) => {
+    const st = j.status, state = st.finished ? "finished" : j.budget_exhausted ? "budget exhausted" : st.workers_alive ? `running, ${st.workers_alive} workers` : "stopped";
+    h += `<tr class="${i === view.job ? "sel" : ""}"><td><button type="button" data-job="${i}" aria-pressed="${i === view.job}">${esc(j.name)}</button></td><td>${esc(j.owner || "–")}</td><td class="num">${j.weight} (${pct(j.weight, tw)})</td><td class="num">${pct(st.billed_s, total)}</td><td class="num">${fmtN(st.done)} / ${fmtN(st.total)}</td><td class="num">${usd(st.cost)}</td><td class="num">${j.budget_usd == null ? "–" : usd(j.budget_usd)}</td><td>${esc(state)}</td></tr>`;
+  });
+  $("fleet").innerHTML = h + "</tbody></table>";
+  $("fleet").querySelectorAll("button[data-job]").forEach(b => b.addEventListener("click", () => { view.job = parseInt(b.dataset.job, 10); view.limit = 200; load(); }));
+}
+function renderTput(j){
+  const se = j.series;
+  if (!se.buckets.length) { $("tput").innerHTML = '<p class="empty">no results committed yet</p>'; return; }
+  const W = 760, H = 158, left = 44, right = 44, top = 8, bottom = 26, plotW = W-left-right, plotH = H-top-bottom;
+  const n = se.buckets.length, bw = plotW / n, maxR = Math.max(1, ...se.results_per_s), maxA = Math.max(1, ...se.alive);
+  const x = (i) => left + i*bw, yR = (v) => top + plotH*(1 - v/maxR), yA = (v) => top + plotH*(1 - v/maxA);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="results per second and workers alive over time">`;
+  s += `<line class="axis" x1="${left}" x2="${W-right}" y1="${top+plotH}" y2="${top+plotH}"/>`;
+  s += `<text x="${left-4}" y="${top+8}" text-anchor="end">${maxR.toFixed(0)}/s</text><text x="${left-4}" y="${top+plotH}" text-anchor="end">0</text>`;
+  s += `<text x="${W-right+4}" y="${top+8}">${maxA} alive</text><text x="${W-right+4}" y="${top+plotH}">0</text>`;
+  se.results_per_s.forEach((v, i) => { const tip = `${fmtS(se.buckets[i])}: ${v.toFixed(1)} results/s, ${se.alive[i]} workers alive, ${se.reclaimed[i]} leases reclaimed`; s += `<rect class="tput" tabindex="0" x="${x(i)}" y="${yR(v)}" width="${Math.max(1, bw-1)}" height="${top+plotH-yR(v)}"><title>${esc(tip)}</title></rect>`; });
+  s += `<polyline class="alive" points="${se.alive.map((v, i) => `${x(i)+bw/2},${yA(v)}`).join(" ")}"/>`;
+  se.reclaimed.forEach((v, i) => { if (v) s += `<line class="tick-reclaim" x1="${x(i)+bw/2}" x2="${x(i)+bw/2}" y1="${top+plotH+2}" y2="${top+plotH+8}"><title>${v} lease(s) reclaimed</title></line>`; });
+  for (const k of j.kills) s += `<line class="tick-${k.hard ? "hard" : "soft"}" x1="${left + plotW*(k.t - j.t0)/Math.max(1, j.t1-j.t0)}" x2="${left + plotW*(k.t - j.t0)/Math.max(1, j.t1-j.t0)}" y1="${top+plotH+2}" y2="${top+plotH+10}"><title>${k.hard ? "hard" : "soft"} kill of ${esc(k.worker)} at ${fmtS(k.t - j.t0)}</title></line>`;
+  const ticks = niceTicks(j.t1 - j.t0, 8);
+  for (const t of ticks) s += `<text x="${left + plotW*t/Math.max(1, j.t1-j.t0)}" y="${H-2}" text-anchor="middle">${fmtS(t)}</text>`;
+  $("tput").innerHTML = s + "</svg>";
+}
+function renderWaste(st){
+  const b = st.billed_s || 1;
+  $("waste").innerHTML = `<dl class="kv"><dt>billed</dt><dd>${fmtS(st.billed_s)} across ${st.workers_total} worker processes</dd>
+  <dt>useful</dt><dd>${fmtS(st.useful_s)} (${pct(st.useful_s, b)})</dd>
+  <dt>wasted</dt><dd>${fmtS(st.wasted_s)} (${pct(st.wasted_s, b)})</dd>
+  <dt>of which startup</dt><dd>${fmtS(st.startup_s)}</dd><dt>of which late results</dt><dd>${fmtS(st.rejected_s)}</dd>
+  <dt>kills</dt><dd>${st.kills_soft} soft, ${st.kills_hard} hard, ${st.worker_restarts} replacements</dd>
+  <dt>leases</dt><dd>${fmtN(st.leases_reclaimed)} expired and reclaimed, ${fmtN(st.leases_released)} released on notice</dd></dl>` +
+  bar(st.useful_s/b, `${pct(st.useful_s, b)} of billed GPU time produced accepted results`);
+}
+function renderRequests(j){
+  const r = j.requests;
+  let rows = r.rows;
+  if (!LIVE) {
+    const q = view.q.toLowerCase();
+    rows = rows.filter(x => (!view.state || x.state === view.state) && (!q || x.id.toLowerCase().includes(q) || x.prompt.toLowerCase().includes(q)));
+    const key = view.sort; rows = rows.slice().sort((a, b) => key === "seq" ? a.seq - b.seq : (b[key] ?? -1) - (a[key] ?? -1) || a.seq - b.seq);
+    r.matching = rows.length; rows = rows.slice(0, view.limit);
+  }
+  $("reqcount").textContent = `${fmtN(rows.length)} shown of ${fmtN(r.matching)} matching, ${fmtN(r.total)} in the job` + (r.truncated ? " (first " + fmtN(r.embedded) + " embedded in this snapshot)" : "");
+  $("more").hidden = rows.length >= r.matching;
+  if (!rows.length) { $("requests").innerHTML = '<p class="empty">no request matches</p>'; return; }
+  let h = `<table><thead><tr><th class="num">#</th><th>id</th><th>state</th><th class="num">attempts</th><th>finished by</th><th class="num">tokens</th><th>finish</th><th class="num">done at</th><th>prompt</th></tr></thead><tbody>`;
+  for (const x of rows) h += `<tr><td class="num">${x.seq}</td><td>${esc(x.id)}</td><td class="state-${x.state}">${x.state}${x.state === "leased" ? " by " + esc(x.lease_owner || "?") : ""}</td><td class="num">${x.attempts}</td><td>${esc(x.worker || "–")}</td><td class="num">${x.tokens ?? "–"}</td><td>${esc(x.finish_reason || "–")}</td><td class="num">${x.done_at != null ? fmtS(x.done_at - j.t0) : "–"}</td><td title="${esc(x.prompt)}">${esc(x.prompt.length > 70 ? x.prompt.slice(0, 69) + "…" : x.prompt)}</td></tr>`;
+  $("requests").innerHTML = h + "</tbody></table>";
+}
+
+let timer = null;
+function onFilter(){ view.q = $("q").value; view.state = $("fstate").value; view.sort = $("sort").value; view.limit = 200; clearTimeout(timer); timer = setTimeout(load, 150); }
+$("q").addEventListener("input", onFilter); $("fstate").addEventListener("change", onFilter); $("sort").addEventListener("change", onFilter);
+$("more").addEventListener("click", () => { view.limit += 200; load(); });
+window.addEventListener("hashchange", () => { readHash(); load(); });
+readHash(); load();
+if (LIVE) setInterval(() => { if (!document.hidden && !(data && data.jobs.every(j => j.status.finished))) load(); }, POLL_MS);
+})();
+</script>
+</body>
+</html>

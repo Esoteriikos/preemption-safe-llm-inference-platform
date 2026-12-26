@@ -20,6 +20,11 @@ jobs:
           enable-cache: true
       - name: Install
         run: uv sync --group dev --python ${{ matrix.python }}
+      - name: Install the browser for the dashboard test
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          uv sync --group dev --group browser --python ${{ matrix.python }}
+          uv run playwright install --with-deps chromium
       - name: Lint
         run: |
           uv run ruff check .

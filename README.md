@@ -4,6 +4,16 @@ A batch LLM inference platform that finishes large request files on GPUs that ca
 
 A job is a JSONL file of requests. Workers lease requests from a SQLite queue, run them through vLLM, and commit each result together with its state change in one transaction. Every result a worker committed stays committed, a kill at any instant costs at most the batch being decoded, every request ends with exactly one result, and the coordinator can die too: `resume` continues from the last commit. A built-in chaos mode kills workers on a schedule so recovery is exercised on every run, and the status view reports billed, useful and wasted GPU time and the cost.
 
+## Dashboard
+
+![One screen for a 10,000-request job: progress, time, cost and budget on top; a timeline of 90 worker processes marked H for a hard kill and S for a soft kill; results per second with workers alive and expired leases under it; GPU time split into useful, startup and wasted; a searchable table of every request with its attempts and the worker that finished it.](docs/ui-chaos-10k.png)
+
+```
+uv run presafe ui --job jobs/chaos --open
+```
+
+Look at the worker timeline: every process, when it was loading the model, when it worked, and the letter that says how it ended; the kill ticks under the throughput chart line up with the dips. The picture is the recorded 10,000-request chaos run from the test suite, replayed on the deterministic test engine under `tests/` rather than on a GPU; the page says so in its header. The page updates every 2 s while a job runs, opens a finished job, lists several jobs sharing a fleet, and `presafe status --html FILE` writes the same page with the data inside it. Plain HTML, CSS and JavaScript from this package, served on 127.0.0.1, no outside requests.
+
 ## Quickstart
 
 Python 3.12+, a CUDA machine with vLLM.
@@ -63,7 +73,7 @@ uv run presafe submit bob.jsonl --job jobs/bob --owner bob --weight 1
 uv run presafe fleet --job jobs/ann --job jobs/bob --workers 4 --model Qwen/Qwen2.5-7B-Instruct
 ```
 
-Commands: `submit` (create a job without running it), `run`, `resume`, `status`, `results`, `worker`, `fleet` (several jobs on one set of workers), `plan` (pool sizes for a deadline), `simulate` (time and cost under a kill schedule), `trace` (record a run's kills), `snapshot` (serialize a model for fast cold starts), `gen` (write a request file), `baseline` (the plain batch run used for comparison). `presafe <command> --help` lists the options.
+Commands: `submit` (create a job without running it), `run`, `resume`, `status`, `ui` (the dashboard), `results`, `worker`, `fleet` (several jobs on one set of workers), `plan` (pool sizes for a deadline), `simulate` (time and cost under a kill schedule), `trace` (record a run's kills), `snapshot` (serialize a model for fast cold starts), `gen` (write a request file), `baseline` (the plain batch run used for comparison). `presafe <command> --help` lists the options.
 
 **File formats.** A request line is `{"id": "r1", "prompt": "...", "max_tokens": 128}` plus any of `temperature`, `top_p`, `seed`, `stop`, which go to the sampler unchanged. A result line is `{"id", "text", "tokens", "finish_reason", "worker_id", "attempt", "compute_s"}`. Ids must be unique; results come out in request order.
 

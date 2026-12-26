@@ -175,7 +175,9 @@ def test_status_text_json_and_html(tmp_path, capsys):
     assert st["pools"]["default"]["done"] == 40
     assert st["wasted_s"] == pytest.approx(st["billed_s"] - st["useful_s"])
     text = html.read_text(encoding="utf-8")
-    assert "<title>presafe: job</title>" in text and "finished" in text and "40 of 40 done" in text
+    # the page carries the whole snapshot inline: 40 results, every worker, the request list
+    assert "/*__PRESAFE_DATA__*/null" not in text and '"results":40' in text
+    assert '"exit_reason":"finished"' in text and '"seq":39' in text
 
 
 def test_gen_writes_valid_requests(tmp_path):

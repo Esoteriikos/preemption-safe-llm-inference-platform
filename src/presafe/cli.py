@@ -24,7 +24,7 @@ from .job import (
     write_jsonl,
 )
 from .pools import PoolError, PoolEstimate, format_plan, parse_pool_spec, plan
-from .status import compute_status, format_status, render_html
+from .status import compute_status, format_status
 from .store import Store
 
 
@@ -284,11 +284,10 @@ def cmd_status(args: argparse.Namespace) -> int:
         now = time.time()
         with Store(job.state_file) as store:
             st = compute_status(store, args.price_per_gpu_hour, now=now)
-            workers = store.workers()
         if args.html:
-            Path(args.html).write_text(
-                render_html(st, meta["name"], workers, now), encoding="utf-8"
-            )
+            from .ui import write_snapshot
+
+            write_snapshot([job], Path(args.html), args.price_per_gpu_hour)
         if args.json:
             print(json.dumps(st.to_dict(), indent=1))
         else:
@@ -300,6 +299,22 @@ def cmd_status(args: argparse.Namespace) -> int:
         if not args.watch or st.finished:
             return 0
         time.sleep(args.watch)
+
+
+def cmd_ui(args: argparse.Namespace) -> int:
+    from .ui import screenshot, serve
+
+    jobs = []
+    for j in args.job:
+        job = JobDir(Path(j))
+        if not job.exists():
+            raise JobError(f"{j} is not a job directory")
+        jobs.append(job)
+    if args.screenshot:
+        out = screenshot(jobs, Path(args.screenshot), args.price_per_gpu_hour, args.width)
+        print(f"wrote {out}")
+        return 0
+    return serve(jobs, args.price_per_gpu_hour, args.host, args.port, args.open)
 
 
 def cmd_results(args: argparse.Namespace) -> int:
@@ -657,6 +672,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--watch", type=float, metavar="SECONDS", help="redraw every N seconds until finished"
     )
     p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser(
+        "ui", help="serve the dashboard for one or more jobs on 127.0.0.1 (live, or finished)"
+    )
+    p.add_argument("--job", action="append", required=True, help="job directory, repeatable")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--price-per-gpu-hour", type=float, default=2.0)
+    p.add_argument("--open", action="store_true", help="open the page in the default browser")
+    p.add_argument(
+        "--screenshot", metavar="PNG", help="instead of serving: render the page to a PNG"
+    )
+    p.add_argument("--width", type=int, default=1280, help="viewport width for --screenshot")
+    p.set_defaults(func=cmd_ui)
 
     p = sub.add_parser("results", help="export results as JSONL in request order")
     p.add_argument("--job", required=True)
