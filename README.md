@@ -85,6 +85,24 @@ uv run pytest -q --runslow tests/test_chaos.py::test_chaos_10k      # PRESAFE_CH
 
 The same check runs against vLLM on a CUDA machine with `uv run pytest -m gpu`, and `docs/gpu-runbook.md` lists the GPU measurements with the file each one writes.
 
+### One state file under many writers
+
+Measured on GitHub Actions (ubuntu, 4 CPUs, commit `f757c13`): threads in one process, each with its own connection to one SQLite state file, leasing batches of 16 and committing results as fast as the store allows. Every run ends with one result per request, no duplicate and no gap. Raw report: [`results/long/load_actions.json`](results/long/load_actions.json).
+
+| writers | commits | commits per second | seconds |
+|---|---|---|---|
+| 1 | 20,000 | 4,811 | 4.2 |
+| 4 | 20,000 | 4,503 | 4.4 |
+| 16 | 20,000 | 4,395 | 4.6 |
+| 64 | 20,000 | 3,355 | 6.0 |
+
+In the same workflow, 32 worker processes on a 40,000 request job under a kill a second (41 soft, 38 hard, 111 processes in all, 309 leases reclaimed) finished in 100 s with one result per request.
+
+```
+gh workflow run "long runs"                                   # or: uv run pytest -q --runslow -m slow
+gh run download --name long-run-reports --dir results/long    # PRESAFE_LOAD_REPORT holds the JSON
+```
+
 ### Predicted cost against the interruption rate
 
 From the interruption simulator, `presafe simulate`, which models the platform as the worker and coordinator implement it and the plain batch run that restarts from scratch, under the same kill schedule. Workload: 10,000 requests of 128 tokens, 2 workers, batch 16, a 30 ms decode step, 50 ms prefill per request, 90 s model load, 60 s leases, half the kills hard, 10 seeds per row, $2 per GPU hour, 4 hour timeout. Raw numbers: [`results/simulator_sweep.json`](results/simulator_sweep.json).
