@@ -21,3 +21,4 @@ __pycache__/
 *.gguf
 .DS_Store
 Thumbs.db
+/PLAN.md
